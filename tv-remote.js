@@ -92,6 +92,20 @@ end tell`;
     execSync("osascript -e 'tell application \"Google Chrome\" to activate'");
   }
 
+  /**
+   * Check if we're in fullscreen mode by detecting menu bar presence
+   * If no menu bar items are visible (y < 50), we're in fullscreen
+   */
+  isFullscreen() {
+    try {
+      const result = this.detectText();
+      const menuBarItems = (result.elements || []).filter(e => e.y < 50);
+      return menuBarItems.length === 0;
+    } catch {
+      return false;
+    }
+  }
+
   goto(url) {
     const script = `
       tell application "Google Chrome"
@@ -426,6 +440,11 @@ async function main() {
     }
     case "snapshot": {
       console.log(remote.printSnapshot(rest.join(" ")));
+      break;
+    }
+    case "is-fullscreen": {
+      const fullscreen = remote.isFullscreen();
+      console.log(JSON.stringify({ fullscreen }));
       break;
     }
     default:
