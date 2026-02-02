@@ -56,6 +56,17 @@ Never suggest, implement, or explain code using these tools.
 ./tv-remote.js fullscreen            # Toggle fullscreen (F11)
 ./tv-remote.js info                  # Get Chrome window info
 
+# JavaScript clicking (MORE RELIABLE than cliclick)
+./tv-remote.js js-click "Play"       # Click element by text/aria-label via JS
+
+# Status checks
+./tv-remote.js is-playing            # Check if video is playing
+./tv-remote.js is-fullscreen         # Check if in fullscreen mode
+
+# Click and verify (single command)
+./tv-remote.js click-wait 210 369 --url-changes          # Click and wait for URL change
+./tv-remote.js click-wait 584 550 --fullscreen --dblclick # Double-click and wait for fullscreen
+
 # Debugging
 ./tv-remote.js detect                # Show OCR-detected text (less reliable)
 ./tv-remote.js calibrate             # Open calibration page
