@@ -83,18 +83,25 @@ end tell`;
 
   /** Check if video is playing */
   isVideoPlaying() {
-    const code = `(function(){var v=document.querySelector('video');if(!v)return JSON.stringify({playing:false});return JSON.stringify({playing:!v.paused&&!v.ended&&v.readyState>2,paused:v.paused})})()`;
-    const result = this.executeJs(code);
-    try {
-      return JSON.parse(result || "{}");
-    } catch {
-      return { playing: false, error: true };
-    }
+    // const code = `(function(){var v=document.querySelector('video');if(!v)return JSON.stringify({playing:false});return JSON.stringify({playing:!v.paused&&!v.ended&&v.readyState>2,paused:v.paused})})()`;
+    return this.executeFunction(function () {
+      var v=document.querySelector('video');
+      if(!v)return { playing:false }
+      return { playing :!v.paused && !v.ended && v.readyState > 2, paused: v.paused }
+    });
+  }
+
+
+  /** @type {<F extends (...args: any) => any>(fn: F, ...args: NoInfer<Parameters<F>>) => NoInfer<ReturnType<F>>} */
+  executeFunction = (fn, ...args) => {
+    const code = `JSON.stringify((${fn.toString()})(${args.map(a => JSON.stringify(a)).join(',')}))`;
+    const string = this.executeJs(code);
+    return JSON.parse(string || "null");
   }
 
   /** Execute JavaScript in Chrome */
   executeJs(/** @type {string} */ code) {
-    const escaped = code.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, " ");
+    const escaped = code.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
     const script = `tell application "Google Chrome"
   tell active tab of front window
     execute javascript "${escaped}"
