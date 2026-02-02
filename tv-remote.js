@@ -159,68 +159,77 @@ end tell`;
    * @param {{ selector: string, text?: string, exact?: boolean, nth?: number, timeout?: number }} opts
    */
   jsClick(opts) {
+    const _opts = opts;
     const timeout = opts.timeout ?? 5000;
     const start = Date.now();
     // Check if text is a regex pattern (starts and ends with /)
     const isRegex = Boolean(opts.text?.startsWith('/') && opts.text?.endsWith('/'));
     const textPattern = isRegex ? opts.text?.slice(1, -1) : opts.text;
-    
-    while (Date.now() - start < timeout) {
-      const code = dedent`
-        (function(){
-          var selector = ${JSON.stringify(opts.selector)};
-          var searchText = ${JSON.stringify(textPattern)};
-          var isRegex = ${JSON.stringify(isRegex)};
-          var exact = ${JSON.stringify(opts.exact || false)};
-          var nth = ${JSON.stringify(opts.nth)};
-          var els = Array.from(document.querySelectorAll(selector)).filter(function(e) {
-            return e.offsetParent !== null;
-          });
-          if (searchText) {
-            els = els.filter(function(e) {
-              var text = (e.getAttribute('aria-label') || e.textContent || '').trim();
-              if (isRegex) {
-                return new RegExp(searchText, 'i').test(text);
-              }
-              var lower = searchText.toLowerCase();
-              var textLower = text.toLowerCase();
-              return exact ? textLower === lower : textLower.includes(lower);
-            });
-          }
-          if (els.length === 0) return JSON.stringify({ clicked: false, waiting: true, error: 'No elements found' });
-          if (nth != null) {
-            if (nth < 0 || nth >= els.length) return JSON.stringify({ clicked: false, waiting: true, error: 'Index out of range', count: els.length });
-            els = [els[nth]];
-          }
-          if (els.length > 1) return JSON.stringify({
-            clicked: false,
-            error: 'Multiple elements found',
-            count: els.length,
-            matches: els.slice(0, 5).map(function(e) {
-              return (e.getAttribute('aria-label') || e.textContent || '').substring(0, 40).trim();
-            })
-          });
-          var el = els[0];
-          el.click();
-          return JSON.stringify({ clicked: true, text: (el.getAttribute('aria-label') || el.textContent || '').substring(0, 50).trim() });
-        })()
-      `;
-      
-      const raw = this.executeJs(code);
+
+    /**
+     * @param {typeof _opts} opts
+     * @returns {string}
+     */
+    function doclick(opts) {
       try {
-        const result = JSON.parse(raw || "{}");
-        if (result.waiting) {
-          execSync("sleep 0.25");
-          continue;
+        let els = Array.from(document.querySelectorAll(opts.selector)).filter(function(e) {
+          return "offsetParent" in e && e.offsetParent !== null;
+        });
+        if (opts.text) {
+          const searchText = opts.text.toLowerCase();
+          els = els.filter(e => {
+            const text = (e.getAttribute('aria-label') || e.textContent || '').trim();
+            if (opts.exact) return text === opts.text;
+            if (opts.text?.startsWith("/") && opts.text.endsWith("/")) {
+              return new RegExp(opts.text.slice(1, -1), 'i').test(text);
+            }
+            const lower = text.toLowerCase();
+            return lower.includes(searchText);
+          })
         }
-        result.elapsed = Date.now() - start;
-        return result;
-      } catch {
-        return { clicked: false, error: raw };
+        if (els.length === 0) return JSON.stringify({ success: false, reason: "No elements found" });
+        if (typeof opts.nth === "number") {
+          if (opts.nth < 0 || opts.nth >= els.length) {
+            return JSON.stringify({ success: false, reason: "Index out of range: " + opts.nth + ". Length: " + els.length + "." });
+          }
+          els = [els[opts.nth]];
+        }
+        if (els.length > 1) {
+          return JSON.stringify({
+            success: false,
+            reason: "Multiple elements found:\n" + els.map(e => (e.getAttribute('aria-label') || e.textContent || '').substring(0, 40).trim()).join('\n'),
+          });
+        }
+        const el = /** @type {HTMLElement} */ (els[0]);
+        /* Check if element is actually visible (not covered by another element) */
+        const rect = el.getBoundingClientRect();
+        const centerX = rect.x + rect.width / 2;
+        const centerY = rect.y + rect.height / 2;
+        const topEl = document.elementFromPoint(centerX, centerY);
+        if (topEl && !el.contains(topEl) && el !== topEl) {
+          const coveringInfo = topEl.outerHTML.split(">")[0].trim() + " />";
+          return JSON.stringify({ success: false, reason: "Element is covered by: " + coveringInfo });
+        }
+        
+        el.click();
+        return JSON.stringify({ success: true });
+      } catch (err) {
+        return JSON.stringify({ success: false, reason: String(err) });
       }
     }
-    
-    return { clicked: false, error: `Timeout waiting for element`, timeout, selector: opts.selector, text: opts.text };
+
+    /** @type {{success: boolean, reason?: string}} */
+    let result = { success: false, reason: "Not yet tried" };
+    while (Date.now() - start < timeout) {
+      const code = `(${doclick.toString()})(${JSON.stringify(opts)})`;
+      const jsResult = this.executeJs(code);
+      result = JSON.parse(jsResult || JSON.stringify({success: false, reason: "Failed to execute JavaScript"}));
+      if (result?.success) return result;
+      execSync("sleep 0.25");
+    }
+
+    const detail = Object.entries({...opts}).map(e => `${e[0]}: ${JSON.stringify(e[1])}`).join(', ');
+    throw new Error(`Timed out waiting for element: ${result.reason} (${detail})`);
   }
 
   goto(/** @type {string} */ url) {
@@ -378,16 +387,7 @@ const router = t.router({
       message: "At least one of --selector or --text is required",
     }))
     .mutation(({ input }) => {
-      const clickResult = remote.jsClick({ selector: input.selector, text: input.text, exact: input.exact, nth: input.nth, timeout: input.wait });
-      if (!clickResult.clicked) {
-        const details = [
-          clickResult.selector && `selector=${JSON.stringify(clickResult.selector)}`,
-          clickResult.text && `text=${JSON.stringify(clickResult.text)}`,
-          clickResult.matches && `matches: ${clickResult.matches.join(', ')}`,
-        ].filter(Boolean).join(', ');
-        throw new Error(`${clickResult.error}${details ? ` (${details})` : ''}`);
-      }
-      return { ...clickResult, success: true };
+      return remote.jsClick({ selector: input.selector, text: input.text, exact: input.exact, nth: input.nth, timeout: input.wait });
     }),
 
   // Keyboard
