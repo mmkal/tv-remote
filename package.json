@@ -6,7 +6,8 @@
   "type": "module",
   "scripts": {
     "start": "node tv-remote.js",
-    "test": "node tv-remote.js calibrate"
+    "test": "node tv-remote.js calibrate",
+    "typecheck": "tsc"
   },
   "bin": {
     "tv": "./tv-remote.js",
@@ -26,5 +27,9 @@
     "@trpc/server": "^11.9.0",
     "trpc-cli": "^0.12.2",
     "zod": "^4.3.6"
+  },
+  "devDependencies": {
+    "@types/node": "^25.2.0",
+    "typescript": "^5.9.3"
   }
 }

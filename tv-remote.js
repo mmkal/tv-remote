@@ -258,7 +258,7 @@ const router = t.router({
       if (input.precondition?.length) {
         const precheck = remote.waitForConditions(input.precondition, { timeout: 500, startUrl });
         if (!precheck.success) {
-          return { success: false, error: "Precondition not met", ...precheck };
+          return { ...precheck, error: "Precondition not met" };
         }
       }
       
@@ -273,7 +273,7 @@ const router = t.router({
         return { ...clickResult, ...postcheck };
       }
       
-      return { success: true, ...clickResult };
+      return { ...clickResult, success: true };
     }),
 
   // Clicking - by text/selector (js-click)
@@ -293,23 +293,23 @@ const router = t.router({
       if (input.precondition?.length) {
         const precheck = remote.waitForConditions(input.precondition, { timeout: 500, startUrl });
         if (!precheck.success) {
-          return { success: false, error: "Precondition not met", ...precheck };
+          return { ...precheck, error: "Precondition not met" };
         }
       }
       
       // Perform click
       const clickResult = remote.jsClick(input.target, { selector: input.selector });
       if (!clickResult.clicked) {
-        return { success: false, ...clickResult };
+        return { ...clickResult, success: false };
       }
       
       // Check postconditions
       if (input.postcondition?.length) {
         const postcheck = remote.waitForConditions(input.postcondition, { timeout: input.timeout, startUrl });
-        return { success: postcheck.success, ...clickResult, ...postcheck };
+        return { ...clickResult, ...postcheck };
       }
       
-      return { success: true, ...clickResult };
+      return { ...clickResult, success: true };
     }),
 
   // Keyboard
