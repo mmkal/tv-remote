@@ -12,6 +12,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { initTRPC } from "@trpc/server";
 import { createCli } from "trpc-cli";
+import dedent from "dedent";
 import { z } from "zod";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -162,23 +163,64 @@ end tell`;
   }
 
   /**
-   * Click element by text or CSS selector
-   * @param {string} target - Text to search for, or CSS selector if selector=true
-   * @param {{ selector?: boolean }} opts
+   * Click element by CSS selector and/or text filter
+   * @param {{ selector: string, text?: string, exact?: boolean, nth?: number, timeout?: number }} opts
    */
-  jsClick(target, opts = {}) {
-    const escaped = target.replace(/'/g, "\\'").replace(/"/g, '\\"');
+  jsClick(opts) {
+    const timeout = opts.timeout ?? 5000;
+    const start = Date.now();
     
-    const code = opts.selector
-      ? `(function(){var els=Array.from(document.querySelectorAll('${escaped}')).filter(function(e){return e.offsetParent!==null});if(els.length===0)return JSON.stringify({clicked:false,error:'No elements found'});if(els.length>1)return JSON.stringify({clicked:false,error:'Multiple elements',count:els.length,matches:els.slice(0,5).map(function(e){return(e.textContent||'').substring(0,40).trim()})});els[0].click();return JSON.stringify({clicked:true,text:(els[0].textContent||'').substring(0,50).trim()})})()`
-      : `(function(){var s='${escaped}'.toLowerCase();var els=Array.from(document.querySelectorAll('a,button,[role=button]')).filter(function(e){return e.offsetParent!==null&&(e.textContent||'').toLowerCase().includes(s)});if(els.length===0)return JSON.stringify({clicked:false,error:'No elements found'});if(els.length>1)return JSON.stringify({clicked:false,error:'Multiple elements found',count:els.length,matches:els.slice(0,5).map(function(e){return(e.textContent||'').substring(0,40).trim()})});els[0].click();return JSON.stringify({clicked:true,text:(els[0].textContent||'').substring(0,50).trim()})})()`;
-    
-    const result = this.executeJs(code);
-    try {
-      return JSON.parse(result || "{}");
-    } catch {
-      return { clicked: false, error: result };
+    while (Date.now() - start < timeout) {
+      const code = dedent`
+        (function(){
+          var selector = ${JSON.stringify(opts.selector)};
+          var searchText = ${JSON.stringify(opts.text)};
+          var exact = ${JSON.stringify(opts.exact || false)};
+          var nth = ${JSON.stringify(opts.nth)};
+          var els = Array.from(document.querySelectorAll(selector)).filter(function(e) {
+            return e.offsetParent !== null;
+          });
+          if (searchText) {
+            var lower = searchText.toLowerCase();
+            els = els.filter(function(e) {
+              var text = (e.getAttribute('aria-label') || e.textContent || '').toLowerCase().trim();
+              return exact ? text === lower : text.includes(lower);
+            });
+          }
+          if (els.length === 0) return JSON.stringify({ clicked: false, waiting: true, error: 'No elements found' });
+          if (nth != null) {
+            if (nth < 0 || nth >= els.length) return JSON.stringify({ clicked: false, waiting: true, error: 'Index out of range', count: els.length });
+            els = [els[nth]];
+          }
+          if (els.length > 1) return JSON.stringify({
+            clicked: false,
+            error: 'Multiple elements found',
+            count: els.length,
+            matches: els.slice(0, 5).map(function(e) {
+              return (e.getAttribute('aria-label') || e.textContent || '').substring(0, 40).trim();
+            })
+          });
+          var el = els[0];
+          el.click();
+          return JSON.stringify({ clicked: true, text: (el.getAttribute('aria-label') || el.textContent || '').substring(0, 50).trim() });
+        })()
+      `;
+      
+      const raw = this.executeJs(code);
+      try {
+        const result = JSON.parse(raw || "{}");
+        if (result.waiting) {
+          execSync("sleep 0.25");
+          continue;
+        }
+        result.elapsed = Date.now() - start;
+        return result;
+      } catch {
+        return { clicked: false, error: raw };
+      }
     }
+    
+    return { clicked: false, error: 'Timeout waiting for element', timeout };
   }
 
   goto(/** @type {string} */ url) {
@@ -283,7 +325,7 @@ const withConditions = t.middleware(async ({ input, next, ctx }) => {
     // Merge postcondition results with the procedure result
     return {
       ...result,
-      data: { .../** @type {object} */ (result.data), ...postcheck },
+      data: { .../** @type {{}} */ (result.data), ...postcheck },
     };
   }
   
@@ -308,7 +350,7 @@ const router = t.router({
     .query(() => remote.getChromeInfo()),
 
   // Clicking - coordinates
-  click: conditionProcedure
+  clickCoordinates: conditionProcedure
     .meta({ description: "Click at screen coordinates" })
     .input(z.object({
       x: z.number().describe("X coordinate"),
@@ -323,16 +365,21 @@ const router = t.router({
       return { ...clickResult, success: true };
     }),
 
-  // Clicking - by text/selector (js-click)
-  jsclick: conditionProcedure
-    .meta({ description: "Click element by text content or CSS selector" })
+  // Clicking - by text/selector
+  click: conditionProcedure
+    .meta({ description: "Click element by CSS selector and/or text filter" })
     .input(z.object({
-      target: z.string().describe("Text to search for, or CSS selector if --selector is set"),
-      selector: z.boolean().optional().describe("Treat target as CSS selector instead of text search"),
+      selector: z.string().default("a,button,[role=button]").describe("CSS selector"),
+      text: z.string().optional().describe("Filter by text content or aria-label"),
+      exact: z.boolean().default(false).describe("Require exact text match"),
+      nth: z.number().optional().describe("Click nth match (0-indexed) when multiple found"),
+      wait: z.number().default(5000).describe("Max time (ms) to wait for element"),
       ...ConditionInput,
+    }).refine(data => data.selector || data.text, {
+      message: "At least one of --selector or --text is required",
     }))
     .mutation(({ input }) => {
-      const clickResult = remote.jsClick(input.target, { selector: input.selector });
+      const clickResult = remote.jsClick({ selector: input.selector, text: input.text, exact: input.exact, nth: input.nth, timeout: input.wait });
       if (!clickResult.clicked) {
         return { ...clickResult, success: false };
       }
