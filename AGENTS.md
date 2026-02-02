@@ -186,6 +186,16 @@ Note: Channel 4 has an overlay that covers the video player controls. The fullsc
 
 ## Guidelines for AI Agents
 
+### Finding Which Platform a Show Is On
+
+If the user asks to watch a show but doesn't specify which streaming service, **use Google to find out**:
+
+```bash
+./tv-remote.js goto --url "https://www.google.com/search?q=watch+SHOW+NAME+uk+streaming"
+```
+
+Then read the page text to see which platform is listed (Channel 4, Netflix, BBC iPlayer, etc.). Google results typically show the streaming service prominently at the top.
+
 ### Preferred Approach: Accessibility Snapshot + click
 
 **Use `snapshot` to find elements, then `click` to click them.**

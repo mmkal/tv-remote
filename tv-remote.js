@@ -386,7 +386,9 @@ end tell`;
         const topEl = document.elementFromPoint(centerX, centerY);
         if (topEl && !el.contains(topEl) && el !== topEl) {
           const tag = topEl.tagName.toLowerCase();
-          const cls = topEl.className ? "." + topEl.className.split(" ")[0] : "";
+          // className can be SVGAnimatedString on SVG elements, so convert to string first
+          const clsName = typeof topEl.className === "string" ? topEl.className : "";
+          const cls = clsName ? "." + clsName.split(" ")[0] : "";
           entry.covered = tag + cls;
         }
         els.push(entry);
