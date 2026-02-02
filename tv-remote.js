@@ -95,12 +95,26 @@ end tell`;
     }
   }
 
-  /** Check if video is playing */
+  /** Check if video is playing (handles shadow DOM for BBC iPlayer etc) */
   async isVideoPlaying() {
     return await this.executeFunction(function () {
+      // Try regular video element first
       var v = document.querySelector("video");
-      if (!v) return { playing: false };
-      return { playing: !v.paused && !v.ended && v.readyState > 2, paused: v.paused };
+      if (v) {
+        return { playing: !v.paused && !v.ended && v.readyState > 2, paused: v.paused };
+      }
+      // BBC iPlayer uses nested shadow DOM: smp-toucan-player > shadowRoot > smp-playback > shadowRoot > video
+      var toucan = document.querySelector("smp-toucan-player");
+      if (toucan && toucan.shadowRoot) {
+        var playback = toucan.shadowRoot.querySelector("smp-playback");
+        if (playback && playback.shadowRoot) {
+          v = playback.shadowRoot.querySelector("video");
+          if (v) {
+            return { playing: !v.paused && !v.ended && v.readyState > 2, paused: v.paused };
+          }
+        }
+      }
+      return { playing: false };
     });
   }
 

@@ -171,11 +171,18 @@ Note: Channel 4 has an overlay that covers the video player controls. The fullsc
 ### BBC iPlayer
 
 ```bash
-./tv-remote.js goto --url "https://www.bbc.co.uk/iplayer/search?q=industry" && \
-./tv-remote.js click --text "Industry" && \
-./tv-remote.js click --selector button --text "/Play|Resume/" && \
-./tv-remote.js click-coordinates --x 517 --y 400 --double --postcondition fullscreen
+./tv-remote.js goto --url "https://www.bbc.co.uk/iplayer/search?q=the%20apprentice" && \
+./tv-remote.js click --text "The Apprentice." --nth 0 && \
+./tv-remote.js click --text "/Start watching|mins left/" --nth 0 && \
+./tv-remote.js click --selector button --text "/^Play /" --postcondition playing --timeout 10000 && \
+./tv-remote.js click-coordinates --x 517 --y 400 --double --precondition playing --postcondition fullscreen --postcondition playing
 ```
+
+**Notes:**
+- BBC iPlayer has a 3-step navigation: Search results → Show page → Episode detail page
+- On the show page, look for "Start watching" (fresh) or "X mins left" (resuming)
+- On the episode page, click the "Play [Show Name]" button
+- BBC iPlayer uses a nested shadow DOM for video (`smp-toucan-player > smp-playback > video`), which `isPlaying` now handles correctly
 
 ## Guidelines for AI Agents
 
