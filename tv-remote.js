@@ -149,22 +149,29 @@ end tell`;
   /**
    * Execute JavaScript in Chrome and return result
    */
-  executeJs(code) {
+  executeJs(code, debug = false) {
+    // Write AppleScript to temp file to avoid shell escaping nightmares
     const escaped = code.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, ' ');
-    const script = `
-      tell application "Google Chrome"
-        tell active tab of front window
-          execute javascript "${escaped}"
-        end tell
-      end tell
-    `;
+    const script = `tell application "Google Chrome"
+  tell active tab of front window
+    execute javascript "${escaped}"
+  end tell
+end tell`;
+    const tmpFile = join(tmpdir(), `tv-remote-js-${Date.now()}.scpt`);
+    if (debug) {
+      console.error('DEBUG AppleScript:', script);
+    }
     try {
-      const result = execSync(`osascript -e '${script.replace(/'/g, "'\"'\"'")}'`, {
+      writeFileSync(tmpFile, script, 'utf-8');
+      const result = execSync(`osascript "${tmpFile}"`, {
         encoding: "utf-8",
         timeout: 10000,
       });
+      unlinkSync(tmpFile);
       return result.trim();
     } catch (e) {
+      try { unlinkSync(tmpFile); } catch {}
+      if (debug) console.error('DEBUG error:', e.message);
       return null;
     }
   }
@@ -182,65 +189,19 @@ end tell`;
    */
   jsClick(selector, options = {}) {
     const cssMode = options.cssSelector;
-    const allowMultiple = options.allowMultiple;
+    const allowMultiple = !!options.allowMultiple;
+    // Escape selector for JS string (handle quotes)
+    const escaped = selector.replace(/'/g, "\\'").replace(/"/g, '\\"');
     
-    const code = cssMode ? `
-      (function() {
-        const els = Array.from(document.querySelectorAll('${selector}')).filter(el => el.offsetParent !== null);
-        if (els.length === 0) return JSON.stringify({clicked: false, error: 'No elements found'});
-        if (els.length > 1 && !${allowMultiple}) {
-          return JSON.stringify({
-            clicked: false, 
-            error: 'Multiple elements found - disambiguate with more specific selector',
-            count: els.length,
-            matches: els.slice(0, 5).map(e => (e.getAttribute('aria-label') || e.textContent || '').substring(0, 40).trim())
-          });
-        }
-        els[0].click();
-        return JSON.stringify({clicked: true, text: (els[0].getAttribute('aria-label') || els[0].textContent || '').substring(0, 50).trim()});
-      })();
-    ` : `
-      (function() {
-        const searchText = '${selector}'.toLowerCase();
-        
-        // Try CSS selector first
-        let el = document.querySelector('${selector}');
-        if (el && el.offsetParent !== null) {
-          el.click();
-          return JSON.stringify({clicked: true, text: (el.getAttribute('aria-label') || el.textContent || '').substring(0, 50).trim(), method: 'css'});
-        }
-        
-        // Try aria-label contains
-        el = document.querySelector('[aria-label*="${selector}"]');
-        if (el && el.offsetParent !== null) {
-          el.click();
-          return JSON.stringify({clicked: true, text: (el.getAttribute('aria-label') || el.textContent || '').substring(0, 50).trim(), method: 'aria'});
-        }
-        
-        // Search by text content
-        const els = Array.from(document.querySelectorAll('a, button, [role=button]'))
-          .filter(e => e.offsetParent !== null)
-          .filter(e => {
-            const aria = (e.getAttribute('aria-label') || '').toLowerCase();
-            const text = (e.textContent || '').toLowerCase();
-            return aria.includes(searchText) || text.includes(searchText);
-          });
-        
-        if (els.length === 0) return JSON.stringify({clicked: false, error: 'No elements found'});
-        if (els.length > 1 && !${allowMultiple}) {
-          return JSON.stringify({
-            clicked: false,
-            error: 'Multiple elements found - disambiguate with more specific text or use --selector with CSS',
-            count: els.length,
-            matches: els.slice(0, 5).map(e => (e.getAttribute('aria-label') || e.textContent || '').substring(0, 40).trim())
-          });
-        }
-        els[0].click();
-        return JSON.stringify({clicked: true, text: (els[0].getAttribute('aria-label') || els[0].textContent || '').substring(0, 50).trim(), method: 'text'});
-      })();
-    `;
+    // Build simpler, more robust JS code
+    let code;
+    if (cssMode) {
+      code = `(function(){var els=Array.from(document.querySelectorAll('${escaped}')).filter(function(e){return e.offsetParent!==null});if(els.length===0)return JSON.stringify({clicked:false,error:'No elements found'});if(els.length>1&&!${allowMultiple})return JSON.stringify({clicked:false,error:'Multiple elements',count:els.length,matches:els.slice(0,5).map(function(e){return(e.textContent||'').substring(0,40).trim()})});els[0].click();return JSON.stringify({clicked:true,text:(e.textContent||'').substring(0,50).trim()})})()`;
+    } else {
+      code = `(function(){var s='${escaped}'.toLowerCase();var els=Array.from(document.querySelectorAll('a,button,[role=button]')).filter(function(e){return e.offsetParent!==null&&(e.textContent||'').toLowerCase().includes(s)});if(els.length===0)return JSON.stringify({clicked:false,error:'No elements found'});if(els.length>1&&!${allowMultiple})return JSON.stringify({clicked:false,error:'Multiple elements found',count:els.length,matches:els.slice(0,5).map(function(e){return(e.textContent||'').substring(0,40).trim()})});els[0].click();return JSON.stringify({clicked:true,text:(els[0].textContent||'').substring(0,50).trim()})})()`;
+    }
     
-    const result = this.executeJs(code);
+    const result = this.executeJs(code, process.env.DEBUG === '1');
     try {
       return JSON.parse(result);
     } catch {
