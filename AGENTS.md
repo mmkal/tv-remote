@@ -9,13 +9,14 @@ This is a hands-free TV browser automation program that runs on a Mac Mini conne
 - **Platform**: macOS (Mac Mini)
 - **Browser**: Google Chrome (controlled via AppleScript)
 - **Mouse Control**: `cliclick` command (install via `brew install cliclick`)
-- **Screenshot**: `screencapture` command
+- **CLI Framework**: trpc-cli with zod validation
 - **Vision**: Apple Vision framework via `vision-detect.swift`
 
 ## Prerequisites
 
 1. Install cliclick: `brew install cliclick`
-2. **Enable Chrome JavaScript from Apple Events**:
+2. Install deps: `npm install`
+3. **Enable Chrome JavaScript from Apple Events**:
    - Open Chrome
    - Go to **View > Developer > Allow JavaScript from Apple Events**
    - This allows querying the DOM for ARIA labels to find buttons that vision can't see (like play icons)
@@ -31,111 +32,130 @@ Never suggest, implement, or explain code using these tools.
 
 ## Key Files
 
-- `tv-remote.js` - Main controller (Node.js)
+- `tv-remote.js` - Main controller (Node.js with trpc-cli)
 - `vision-detect.swift` - Apple Vision text detection script
 - `calibrate.html` - Calibration page for testing click accuracy
 - `output/` - Screenshots and temp files (gitignored)
 
-## Commands
+## CLI Commands
+
+Run `./tv-remote.js --help` for full list. Key commands:
 
 ```bash
 # Navigation
-./tv-remote.js goto "https://www.netflix.com/search?q=runaway"
-./tv-remote.js find "Runaway"        # Find via OCR and click (less reliable)
+./tv-remote.js goto --url "https://www.netflix.com"
+./tv-remote.js info                    # Get Chrome URL, title, position
 
-# Accessibility (PREFERRED - more reliable than OCR)
-./tv-remote.js snapshot              # Show all interactive elements with positions
-./tv-remote.js snapshot "play"       # Filter for elements matching "play"
-./tv-remote.js aria "play"           # Query ARIA labels (JSON output)
-./tv-remote.js click-aria "play"     # Find by ARIA label and click
+# Click by coordinates
+./tv-remote.js click --x 500 --y 400
+./tv-remote.js click --x 500 --y 400 --double   # Double-click
 
-# Control
-./tv-remote.js click 500 400         # Click at coordinates
-./tv-remote.js dblclick 500 400      # Double-click (for fullscreen on video)
-./tv-remote.js key space             # Press key
-./tv-remote.js fullscreen            # Toggle fullscreen (F11)
-./tv-remote.js info                  # Get Chrome window info
+# Click by text or CSS selector (PREFERRED)
+./tv-remote.js jsclick --target "Play"
+./tv-remote.js jsclick --target ".play-button" --selector
 
-# JavaScript clicking (MORE RELIABLE than cliclick)
-./tv-remote.js js-click "Play"       # Click element by text/aria-label via JS
+# With conditions (pre/post)
+./tv-remote.js jsclick --target "Play" --postcondition playing
+./tv-remote.js click --x 584 --y 550 --double --postcondition fullscreen
 
-# Status checks
-./tv-remote.js is-playing            # Check if video is playing
-./tv-remote.js is-fullscreen         # Check if in fullscreen mode
+# Keyboard
+./tv-remote.js key --key space
+./tv-remote.js fullscreen              # Toggle fullscreen (F11)
 
-# Click and verify (single command)
-./tv-remote.js click-wait 210 369 --url-changes          # Click and wait for URL change
-./tv-remote.js click-wait 584 550 --fullscreen --dblclick # Double-click and wait for fullscreen
+# Status
+./tv-remote.js status                  # Full status (URL, playing, fullscreen)
+./tv-remote.js is-playing
+./tv-remote.js is-fullscreen
+
+# Accessibility snapshot (PREFERRED for finding elements)
+./tv-remote.js snapshot
+./tv-remote.js snapshot --filter "play"
+
+# OCR (legacy, less reliable)
+./tv-remote.js detect
 
 # Debugging
-./tv-remote.js detect                # Show OCR-detected text (less reliable)
-./tv-remote.js calibrate             # Open calibration page
+./tv-remote.js calibrate
+```
+
+## Conditions for --precondition and --postcondition
+
+Both `click` and `jsclick` support conditions:
+
+- `--precondition` - Must be true BEFORE clicking (fails fast, 500ms timeout)
+- `--postcondition` - Wait for this AFTER clicking (default 5s timeout)
+
+Available conditions:
+- `playing` - Video is playing
+- `paused` - Video is paused  
+- `fullscreen` - Browser is fullscreen
+- `not-fullscreen` - Browser is not fullscreen
+- `url-changed` - URL changed from before action
+- `url:/watch` - URL contains "/watch"
+- `el:.play-button` - Element with selector exists
+
+Examples:
+```bash
+# Click play and wait for video to start
+./tv-remote.js jsclick --target "Play" --postcondition playing
+
+# Double-click video center and wait for fullscreen
+./tv-remote.js click --x 584 --y 550 --double --postcondition fullscreen
+
+# Only click if we're on a video page
+./tv-remote.js jsclick --target "Play" --precondition "url:/watch" --postcondition playing
 ```
 
 ## Guidelines for AI Agents
 
-### Preferred Approach: Accessibility Snapshot
+### Preferred Approach: Accessibility Snapshot + jsclick
 
-**Use `./tv-remote.js snapshot` instead of OCR whenever possible.** It queries the DOM accessibility tree directly and is much more reliable than vision-based text detection.
+**Use `snapshot` to find elements, then `jsclick` to click them.**
 
 Example workflow:
 ```bash
 # 1. Navigate to the page
-./tv-remote.js goto "https://www.bbc.co.uk/iplayer/search?q=industry"
+./tv-remote.js goto --url "https://www.bbc.co.uk/iplayer/search?q=industry"
 
-# 2. Find the show using snapshot (shows clickable elements with coordinates)
-./tv-remote.js snapshot "Industry"
+# 2. Find the show using snapshot
+./tv-remote.js snapshot --filter "Industry"
 # Output: link: "Industry. Description: Five graduates want a job..." [210,369]
 
-# 3. Click at the coordinates
-./tv-remote.js click 210 369
+# 3. Click by text (preferred) or coordinates (fallback)
+./tv-remote.js jsclick --target "Industry"
+# OR: ./tv-remote.js click --x 210 --y 369
 
-# 4. Find play button
-./tv-remote.js snapshot "play"
-# Output: button: "Play Industry. Series 4: 1. Tender." [205,575]
+# 4. Find and click play
+./tv-remote.js jsclick --target "Play" --postcondition playing
 
-# 5. Click play
-./tv-remote.js click 205 575
-
-# 6. Double-click center of video for fullscreen
-./tv-remote.js dblclick 584 550
+# 5. Go fullscreen
+./tv-remote.js click --x 584 --y 550 --double --postcondition fullscreen
 ```
 
-### When Clicks Don't Register
+### When jsclick Finds Multiple Elements
 
-Sometimes `cliclick` coordinate clicks don't work. In these cases, use JavaScript click via AppleScript:
-
-```bash
-osascript -e '
-tell application "Google Chrome"
-    tell active tab of front window
-        execute javascript "
-            const el = document.querySelector(\"[aria-label*=\\\"Play Industry\\\"]\");
-            if (el) { el.click(); \"clicked\"; } else { \"not found\"; }
-        "
-    end tell
-end tell'
-```
+If multiple elements match, jsclick will error with a list of matches. Either:
+1. Use more specific text (e.g., "Play Episode 1" instead of "Play")
+2. Use CSS selector mode: `./tv-remote.js jsclick --target ".primary-play-btn" --selector`
 
 ### Fullscreen Video
 
 - **Netflix**: Double-click the center of the video player
 - **BBC iPlayer**: Double-click the center of the video player
-- Use `./tv-remote.js dblclick <x> <y>` which includes a delay after focusing Chrome
+- **Channel 4**: Double-click the center of the video player
 
 ### Key Learnings
 
-1. **Accessibility snapshot > OCR**: The `snapshot` command is far more reliable than vision-based `detect` for finding interactive elements
-2. **Icon buttons are invisible to OCR**: Play buttons, close buttons, etc. are often icons without text - use `snapshot` or `aria` commands
-3. **Retina scaling**: Vision coordinates needed to be divided by scale factor (already fixed in code)
-4. **Focus before clicking**: Double-click includes a delay after focusing Chrome to ensure clicks register
-5. **JS click as fallback**: When coordinate clicks don't work, JavaScript `.click()` via AppleScript usually does
+1. **jsclick > coordinate click**: Text/selector clicking is more reliable than coordinates
+2. **Accessibility snapshot > OCR**: The `snapshot` command is far more reliable than `detect`
+3. **Use postconditions**: Don't assume clicks worked - verify with `--postcondition playing` etc.
+4. **Icon buttons need selectors**: Play icons often need CSS selectors, not text search
 
 ### Don't Use
 
 1. Playwright/Playwriter - banned (see above)
 2. OCR for finding buttons - use accessibility snapshot instead
-3. `./tv-remote.js find` for icon buttons - it uses OCR which can't see icons
+3. Raw coordinate clicks when text/selector would work
 
 ## Vision Detection History
 
