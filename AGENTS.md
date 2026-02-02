@@ -118,8 +118,8 @@ Available conditions:
 ```bash
 ./tv-remote.js goto --url "https://www.netflix.com/search?q=motherland" && \
 ./tv-remote.js click --text "Motherland" --exact --nth 1 && \
-./tv-remote.js click --selector button --text "/Play|Resume/" && \
-./tv-remote.js click-coordinates --x 517 --y 500 --double --postcondition fullscreen
+./tv-remote.js click --selector button --text "/Play|Resume/" --postcondition "url:/watch" && \
+./tv-remote.js type --text f --postcondition fullscreen
 ```
 
 Note: Netflix search shows both suggestion links and show tiles. The tiles have aria-labels but empty text content. Use `--exact --nth 1` to skip the suggestion and click the actual show tile.
