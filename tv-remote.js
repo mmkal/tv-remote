@@ -228,7 +228,7 @@ end tell`;
       }
     }
     
-    return { clicked: false, error: 'Timeout waiting for element', timeout };
+    return { clicked: false, error: `Timeout waiting for element`, timeout, selector: opts.selector, text: opts.text };
   }
 
   goto(/** @type {string} */ url) {
@@ -389,7 +389,12 @@ const router = t.router({
     .mutation(({ input }) => {
       const clickResult = remote.jsClick({ selector: input.selector, text: input.text, exact: input.exact, nth: input.nth, timeout: input.wait });
       if (!clickResult.clicked) {
-        throw new Error(clickResult.error + (clickResult.matches ? `: ${clickResult.matches.join(', ')}` : ''));
+        const details = [
+          clickResult.selector && `selector=${JSON.stringify(clickResult.selector)}`,
+          clickResult.text && `text=${JSON.stringify(clickResult.text)}`,
+          clickResult.matches && `matches: ${clickResult.matches.join(', ')}`,
+        ].filter(Boolean).join(', ');
+        throw new Error(`${clickResult.error}${details ? ` (${details})` : ''}`);
       }
       return { ...clickResult, success: true };
     }),
