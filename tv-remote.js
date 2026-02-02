@@ -103,26 +103,33 @@ end tell`;
     }
   }
 
-  /** Check if video is playing (handles shadow DOM for BBC iPlayer etc) */
+  /** Check if video is playing (handles multiple videos, shadow DOM for BBC iPlayer etc) */
   async isVideoPlaying() {
     return await this.executeFunction(function () {
-      // Try regular video element first
-      var v = document.querySelector("video");
-      if (v) {
+      /** @param {HTMLVideoElement} v */
+      function checkVideo(v) {
         return { playing: !v.paused && !v.ended && v.readyState > 2, paused: v.paused };
+      }
+      // Check ALL video elements (Amazon has multiple, only one is the real player)
+      var videos = document.querySelectorAll("video");
+      for (var i = 0; i < videos.length; i++) {
+        var status = checkVideo(/** @type {HTMLVideoElement} */ (videos[i]));
+        if (status.playing) return status;
+      }
+      // If we found videos but none playing, return the first one's status
+      if (videos.length > 0) {
+        return checkVideo(/** @type {HTMLVideoElement} */ (videos[0]));
       }
       // BBC iPlayer uses nested shadow DOM: smp-toucan-player > shadowRoot > smp-playback > shadowRoot > video
       var toucan = document.querySelector("smp-toucan-player");
       if (toucan && toucan.shadowRoot) {
         var playback = toucan.shadowRoot.querySelector("smp-playback");
         if (playback && playback.shadowRoot) {
-          v = playback.shadowRoot.querySelector("video");
-          if (v) {
-            return { playing: !v.paused && !v.ended && v.readyState > 2, paused: v.paused };
-          }
+          var v = /** @type {HTMLVideoElement} */ (playback.shadowRoot.querySelector("video"));
+          if (v) return checkVideo(v);
         }
       }
-      return { playing: false };
+      return null;
     });
   }
 
@@ -165,8 +172,8 @@ end tell`;
    * @param {{ startUrl?: string }} ctx
    */
   async checkCondition(condition, ctx = {}) {
-    if (condition === "playing") return (await this.isVideoPlaying()).playing;
-    if (condition === "paused") return (await this.isVideoPlaying()).paused;
+    if (condition === "playing") return (await this.isVideoPlaying())?.playing;
+    if (condition === "paused") return (await this.isVideoPlaying())?.paused;
     if (condition === "fullscreen") return await this.isFullscreen();
     if (condition === "not-fullscreen") return !(await this.isFullscreen());
     if (condition === "url-changed") return (await this.getChromeInfo()).url !== ctx.startUrl;
@@ -534,7 +541,10 @@ const router = t.router({
           selector: z.string().default("*").describe("CSS selector"),
           text: z.string().optional().describe("Filter by text content or aria-label"),
           exact: z.boolean().default(false).describe("Require exact text match"),
-          nth: z.number().optional().describe("Scroll to nth match (0-indexed) when multiple found"),
+          nth: z
+            .number()
+            .optional()
+            .describe("Scroll to nth match (0-indexed) when multiple found"),
           wait: z.number().default(5000).describe("Max time (ms) to wait for element"),
         })
         .refine((data) => data.selector || data.text, {
@@ -607,7 +617,7 @@ const router = t.router({
     })),
 
   "check-playing": t.procedure
-    .meta({ description: "Check video is playing (waits up to 5s, shows snapshot if not)" })
+    .meta({ description: "Wait for video to be playing (up to timeout, shows snapshot if not)" })
     .input(
       z
         .object({
@@ -637,18 +647,20 @@ const router = t.router({
       const lines = [
         `URL: ${info.url}`,
         `Title: ${info.title}`,
-        `Video: ${videoStatus.playing ? "PLAYING" : videoStatus.paused ? "PAUSED" : "none"}`,
+        `Video: ${videoStatus?.playing ? "PLAYING" : videoStatus?.paused ? "PAUSED" : "none"}`,
         `Fullscreen: ${fullscreen ? "YES" : "no"}`,
         ``,
         ...elements.map(
-          (/** @type {{role: string, name: string, x: number, y: number, covered?: string}} */ e) =>
+          (
+            /** @type {{role: string, name: string, x: number, y: number, covered?: string}} */ e,
+          ) =>
             e.covered
               ? `${e.role}: "${e.name}" [${e.x},${e.y}] COVERED BY ${e.covered}`
               : `${e.role}: "${e.name}" [${e.x},${e.y}]`,
         ),
       ];
       console.log(lines.join("\n"));
-      return { url: info.url, playing: videoStatus.playing, fullscreen, elements: elements.length };
+      return { url: info.url, videoStatus, fullscreen, elements: elements.length };
     }),
 
   // OCR (legacy, less reliable)
