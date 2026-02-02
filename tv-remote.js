@@ -82,6 +82,14 @@ end tell`;
     }
   }
 
+  /** Move mouse to center of Chrome window (prevents controls from staying visible) */
+  async parkMouse() {
+    const info = await this.getChromeInfo();
+    const centerX = Math.round(info.x + info.w / 2);
+    const centerY = Math.round(info.y + info.h / 2);
+    await execAsync(`cliclick m:${centerX},${centerY}`);
+  }
+
   /** Check fullscreen by detecting menu bar presence */
   async isFullscreen() {
     try {
@@ -272,7 +280,10 @@ end tell`;
     let result = { success: false, reason: "Not yet tried" };
     while (Date.now() - start < timeout) {
       result = await this.executeFunction(doOperate, opts, operate.toString());
-      if (result?.success) return result;
+      if (result?.success) {
+        await this.parkMouse();
+        return result;
+      }
       await sleep(250);
     }
 
@@ -293,6 +304,7 @@ end tell`;
   async click(/** @type {number} */ x, /** @type {number} */ y) {
     await this.focusChrome();
     await execAsync(`cliclick c:${x},${y}`);
+    await this.parkMouse();
     return { clicked: { x, y } };
   }
 
@@ -300,18 +312,21 @@ end tell`;
     await this.focusChrome();
     await sleep(200);
     await execAsync(`cliclick dc:${x},${y}`);
+    await this.parkMouse();
     return { doubleClicked: { x, y } };
   }
 
   async pressKey(/** @type {string} */ key) {
     await this.focusChrome();
     await execAsync(`cliclick kp:${key}`);
+    await this.parkMouse();
     return { pressed: key };
   }
 
   async typeText(/** @type {string} */ text) {
     await this.focusChrome();
     await execAsync(`cliclick t:${text}`);
+    await this.parkMouse();
     return { typed: text };
   }
 
