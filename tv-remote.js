@@ -130,6 +130,90 @@ end tell`;
     console.log(JSON.stringify({ doubleClicked: `${x},${y}` }));
   }
 
+  /**
+   * Click and wait for a condition to be met
+   * @param {number} x - X coordinate
+   * @param {number} y - Y coordinate
+   * @param {object} options - Condition options
+   * @param {string} options.urlContains - Wait for URL to contain this string
+   * @param {string} options.urlChanges - Wait for URL to change from current
+   * @param {boolean} options.fullscreen - Wait for fullscreen state to match
+   * @param {number} options.timeout - Timeout in ms (default 5000)
+   * @param {boolean} options.dblclick - Use double-click instead of click
+   */
+  clickAndWait(x, y, options = {}) {
+    const timeout = options.timeout || 5000;
+    const startTime = Date.now();
+    const startUrl = this.getChromeInfo().url;
+    const startFullscreen = this.isFullscreen();
+
+    // Perform the click
+    if (options.dblclick) {
+      this.focusChrome();
+      execSync("sleep 0.2");
+      execSync(`cliclick dc:${x},${y}`);
+    } else {
+      this.focusChrome();
+      execSync(`cliclick c:${x},${y}`);
+    }
+
+    // Check condition in a loop
+    const checkCondition = () => {
+      if (options.urlContains) {
+        const currentUrl = this.getChromeInfo().url;
+        return currentUrl.includes(options.urlContains);
+      }
+      if (options.urlChanges) {
+        const currentUrl = this.getChromeInfo().url;
+        return currentUrl !== startUrl;
+      }
+      if (options.fullscreen !== undefined) {
+        return this.isFullscreen() === options.fullscreen;
+      }
+      return true; // No condition specified
+    };
+
+    // Poll until condition met or timeout
+    while (Date.now() - startTime < timeout) {
+      if (checkCondition()) {
+        const elapsed = Date.now() - startTime;
+        const result = {
+          success: true,
+          clicked: `${x},${y}`,
+          elapsed: `${elapsed}ms`
+        };
+        if (options.urlContains || options.urlChanges) {
+          result.url = this.getChromeInfo().url;
+        }
+        if (options.fullscreen !== undefined) {
+          result.fullscreen = this.isFullscreen();
+        }
+        return result;
+      }
+      execSync("sleep 0.2");
+    }
+
+    // Timeout reached
+    const result = {
+      success: false,
+      clicked: `${x},${y}`,
+      timeout: `${timeout}ms`
+    };
+    if (options.urlContains) {
+      result.expected = `URL contains "${options.urlContains}"`;
+      result.actual = this.getChromeInfo().url;
+    }
+    if (options.urlChanges) {
+      result.expected = "URL to change";
+      result.actual = this.getChromeInfo().url;
+    }
+    if (options.fullscreen !== undefined) {
+      result.expected = `fullscreen=${options.fullscreen}`;
+      result.actual = `fullscreen=${this.isFullscreen()}`;
+    }
+    return result;
+  }
+
   type(text) {
     this.focusChrome();
     execSync(`cliclick t:"${text}"`);
@@ -405,6 +489,31 @@ async function main() {
     }
     case "dblclick": {
       remote.doubleClick(parseInt(rest[0]), parseInt(rest[1]));
+      break;
+    }
+    case "click-wait": {
+      // Usage: click-wait <x> <y> [--url-contains=X] [--url-changes] [--fullscreen] [--no-fullscreen] [--dblclick] [--timeout=5000]
+      const x = parseInt(rest[0]);
+      const y = parseInt(rest[1]);
+      const options = {};
+      for (const arg of rest.slice(2)) {
+        if (arg.startsWith("--url-contains=")) {
+          options.urlContains = arg.split("=")[1];
+        } else if (arg === "--url-changes") {
+          options.urlChanges = true;
+        } else if (arg === "--fullscreen") {
+          options.fullscreen = true;
+        } else if (arg === "--no-fullscreen") {
+          options.fullscreen = false;
+        } else if (arg === "--dblclick") {
+          options.dblclick = true;
+        } else if (arg.startsWith("--timeout=")) {
+          options.timeout = parseInt(arg.split("=")[1]);
+        }
+      }
+      const result = remote.clickAndWait(x, y, options);
+      console.log(JSON.stringify(result, null, 2));
+      if (!result.success) process.exit(1);
       break;
     }
     case "key": {
