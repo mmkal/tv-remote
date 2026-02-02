@@ -131,9 +131,10 @@ end tell`;
 
   /** Check if element exists */
   elementExists(/** @type {string} */ selector) {
-    const escaped = selector.replace(/'/g, "\\'");
-    const code = `(function(){return document.querySelector('${escaped}')!==null})()`;
-    return this.executeJs(code) === "true";
+    return this.executeFunction(
+      (sel) => document.querySelector(sel) !== null,
+      selector,
+    );
   }
 
   /**
@@ -308,13 +309,40 @@ end tell`;
 
   /** Get accessibility snapshot */
   snapshot() {
-    const code = `(function(){var els=[];document.querySelectorAll('a,button,input,select,textarea,[role],[aria-label],video').forEach(function(el){if(el.offsetParent===null&&el.tagName!=='INPUT')return;var rect=el.getBoundingClientRect();if(rect.width===0&&rect.height===0)return;var role=el.getAttribute('role')||{A:'link',BUTTON:'button',INPUT:'textbox',SELECT:'combobox',VIDEO:'video'}[el.tagName]||'generic';var name=el.getAttribute('aria-label')||el.getAttribute('alt')||el.getAttribute('title')||(el.textContent||'').trim().substring(0,60);if(!name)return;els.push({role:role,name:name.replace(/\\s+/g,' ').substring(0,80),x:Math.round(rect.x+rect.width/2),y:Math.round(rect.y+rect.height/2)})});return JSON.stringify(els)})()`;
-    const result = this.executeJs(code);
-    try {
-      return JSON.parse(result || "[]");
-    } catch {
-      return [];
-    }
+    return this.executeFunction(() => {
+      /** @type {{role: string, name: string, x: number, y: number}[]} */
+      const els = [];
+      document
+        .querySelectorAll("a,button,input,select,textarea,[role],[aria-label],video")
+        .forEach((el) => {
+          if (el.offsetParent === null && el.tagName !== "INPUT") return;
+          const rect = el.getBoundingClientRect();
+          if (rect.width === 0 && rect.height === 0) return;
+          const role =
+            el.getAttribute("role") ||
+            /** @type {Record<string, string>} */ ({
+              A: "link",
+              BUTTON: "button",
+              INPUT: "textbox",
+              SELECT: "combobox",
+              VIDEO: "video",
+            })[el.tagName] ||
+            "generic";
+          const name =
+            el.getAttribute("aria-label") ||
+            el.getAttribute("alt") ||
+            el.getAttribute("title") ||
+            (el.textContent || "").trim().substring(0, 60);
+          if (!name) return;
+          els.push({
+            role,
+            name: name.replace(/\s+/g, " ").substring(0, 80),
+            x: Math.round(rect.x + rect.width / 2),
+            y: Math.round(rect.y + rect.height / 2),
+          });
+        });
+      return els;
+    });
   }
 
   printSnapshot(/** @type {string} */ search = "") {
