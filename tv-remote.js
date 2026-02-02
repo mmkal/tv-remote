@@ -173,22 +173,73 @@ end tell`;
    * Click element by CSS selector or aria-label using JavaScript
    * More reliable than coordinate clicking
    */
-  jsClick(selector) {
-    const code = `
+  /**
+   * Click element using JavaScript
+   * @param {string} selector - Text to search for, or CSS selector if cssSelector=true
+   * @param {object} options
+   * @param {boolean} options.cssSelector - Treat selector as CSS selector
+   * @param {boolean} options.allowMultiple - Don't error if multiple matches (clicks first)
+   */
+  jsClick(selector, options = {}) {
+    const cssMode = options.cssSelector;
+    const allowMultiple = options.allowMultiple;
+    
+    const code = cssMode ? `
       (function() {
+        const els = Array.from(document.querySelectorAll('${selector}')).filter(el => el.offsetParent !== null);
+        if (els.length === 0) return JSON.stringify({clicked: false, error: 'No elements found'});
+        if (els.length > 1 && !${allowMultiple}) {
+          return JSON.stringify({
+            clicked: false, 
+            error: 'Multiple elements found - disambiguate with more specific selector',
+            count: els.length,
+            matches: els.slice(0, 5).map(e => (e.getAttribute('aria-label') || e.textContent || '').substring(0, 40).trim())
+          });
+        }
+        els[0].click();
+        return JSON.stringify({clicked: true, text: (els[0].getAttribute('aria-label') || els[0].textContent || '').substring(0, 50).trim()});
+      })();
+    ` : `
+      (function() {
+        const searchText = '${selector}'.toLowerCase();
+        
+        // Try CSS selector first
         let el = document.querySelector('${selector}');
-        if (!el) {
-          el = document.querySelector('[aria-label*="${selector}"]');
+        if (el && el.offsetParent !== null) {
+          el.click();
+          return JSON.stringify({clicked: true, text: (el.getAttribute('aria-label') || el.textContent || '').substring(0, 50).trim(), method: 'css'});
         }
-        if (!el) {
-          const els = Array.from(document.querySelectorAll('a, button, [role=button]'));
-          el = els.find(e => (e.getAttribute('aria-label') || '').toLowerCase().includes('${selector}'.toLowerCase())
-            || (e.textContent || '').toLowerCase().includes('${selector}'.toLowerCase()));
+        
+        // Try aria-label contains
+        el = document.querySelector('[aria-label*="${selector}"]');
+        if (el && el.offsetParent !== null) {
+          el.click();
+          return JSON.stringify({clicked: true, text: (el.getAttribute('aria-label') || el.textContent || '').substring(0, 50).trim(), method: 'aria'});
         }
-        if (el) { el.click(); return JSON.stringify({clicked: true, text: (el.getAttribute('aria-label') || el.textContent || '').substring(0, 50)}); }
-        return JSON.stringify({clicked: false});
+        
+        // Search by text content
+        const els = Array.from(document.querySelectorAll('a, button, [role=button]'))
+          .filter(e => e.offsetParent !== null)
+          .filter(e => {
+            const aria = (e.getAttribute('aria-label') || '').toLowerCase();
+            const text = (e.textContent || '').toLowerCase();
+            return aria.includes(searchText) || text.includes(searchText);
+          });
+        
+        if (els.length === 0) return JSON.stringify({clicked: false, error: 'No elements found'});
+        if (els.length > 1 && !${allowMultiple}) {
+          return JSON.stringify({
+            clicked: false,
+            error: 'Multiple elements found - disambiguate with more specific text or use --selector with CSS',
+            count: els.length,
+            matches: els.slice(0, 5).map(e => (e.getAttribute('aria-label') || e.textContent || '').substring(0, 40).trim())
+          });
+        }
+        els[0].click();
+        return JSON.stringify({clicked: true, text: (els[0].getAttribute('aria-label') || els[0].textContent || '').substring(0, 50).trim(), method: 'text'});
       })();
     `;
+    
     const result = this.executeJs(code);
     try {
       return JSON.parse(result);
@@ -205,10 +256,13 @@ end tell`;
     const startTime = Date.now();
     const startUrl = this.getChromeInfo().url;
 
-    // Perform the JS click
-    const clickResult = this.jsClick(selector);
+    // Perform the JS click (pass through cssSelector and allowMultiple options)
+    const clickResult = this.jsClick(selector, {
+      cssSelector: options.cssSelector,
+      allowMultiple: options.allowMultiple,
+    });
     if (!clickResult.clicked) {
-      return { success: false, error: "Element not found", selector };
+      return { success: false, error: clickResult.error || "Element not found", selector, ...clickResult };
     }
 
     // Check condition in a loop
@@ -622,20 +676,46 @@ TV Remote - Hands-free browser automation
 Usage: tv-remote <command> [args]
 
 Navigation:
-  goto <url>         Navigate to URL
-  find <text>        Find text on screen and click
-  detect             Show all detected text
+  goto <url>              Navigate to URL
+  find <text>             Find text via OCR and click (less reliable)
+  detect                  Show all OCR-detected text
+
+Accessibility (PREFERRED):
+  snapshot [text]         Show interactive elements (filter by text)
+  aria <text>             Query ARIA labels (JSON output)
+  click-aria <text>       Find by ARIA label and click
+
+JavaScript Click (MORE RELIABLE):
+  js-click <text>         Click element by text/aria-label
+  js-click <css> --selector   Click by CSS selector
+    Options:
+      --selector          Treat argument as CSS selector
+      --allow-multiple    Don't error on multiple matches (clicks first)
+      --url-contains=X    Wait for URL to contain X
+      --url-changes       Wait for URL to change
+      --playing           Wait for video to start playing
+      --fullscreen        Wait for fullscreen mode
+      --timeout=5000      Set timeout in ms
 
 Control:
-  click <x> <y>      Click at coordinates
-  key <name>         Press key (space, esc, arrow-down, return)
-  fullscreen         Toggle fullscreen (F11)
+  click <x> <y>           Click at coordinates
+  dblclick <x> <y>        Double-click (for fullscreen on video)
+  click-wait <x> <y> [opts]  Click and wait for condition
+  key <name>              Press key (space, esc, arrow-down, return)
+  fullscreen              Toggle fullscreen (F11)
+
+Status:
+  info                    Get Chrome window info
+  is-playing              Check if video is playing
+  is-fullscreen           Check if in fullscreen mode
 
 Examples:
   tv-remote goto "https://www.netflix.com/search?q=runaway"
-  tv-remote find "Runaway"
-  tv-remote key space
-  tv-remote fullscreen
+  tv-remote snapshot "play"
+  tv-remote js-click "Play Movie"
+  tv-remote js-click ".text-button.play" --selector
+  tv-remote js-click "Play" --playing --timeout=10000
+  tv-remote dblclick 584 550
 `);
   }
 }
@@ -734,7 +814,7 @@ async function main() {
       break;
     }
     case "js-click": {
-      // Usage: js-click <selector> [--url-contains=X] [--url-changes] [--playing] [--fullscreen] [--timeout=5000]
+      // Usage: js-click <selector> [--selector] [--allow-multiple] [--url-contains=X] [--url-changes] [--playing] [--fullscreen] [--timeout=5000]
       const selectorParts = [];
       const options = {};
       for (const arg of rest) {
@@ -750,6 +830,10 @@ async function main() {
           options.fullscreen = false;
         } else if (arg.startsWith("--timeout=")) {
           options.timeout = parseInt(arg.split("=")[1]);
+        } else if (arg === "--selector") {
+          options.cssSelector = true;
+        } else if (arg === "--allow-multiple") {
+          options.allowMultiple = true;
         } else {
           selectorParts.push(arg);
         }
@@ -762,7 +846,7 @@ async function main() {
         console.log(JSON.stringify(result, null, 2));
         if (!result.success) process.exit(1);
       } else {
-        const result = remote.jsClick(selector);
+        const result = remote.jsClick(selector, options);
         console.log(JSON.stringify(result));
         if (!result.clicked) process.exit(1);
       }
