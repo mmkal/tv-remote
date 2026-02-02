@@ -128,11 +128,12 @@ Note: Netflix search shows both suggestion links and show tiles. The tiles have 
 
 ```bash
 ./tv-remote.js goto --url "https://www.channel4.com/programmes/first-dates" && \
+./tv-remote.js click --selector button --text "Resume" && \
 ./tv-remote.js click --selector button --text "Play" --exact && \
-./tv-remote.js click --selector button --text "Select to go full screen mode"
+./tv-remote.js click-coordinates --x 517 --y 400 --double --precondition playing --postcondition playing --postcondition fullscreen
 ```
 
-Note: Channel 4 uses embedded video fullscreen which doesn't trigger browser-level fullscreen. The `--postcondition fullscreen` won't work here. The video plays fullscreen within the page.
+Note: Channel 4 has an overlay that covers the video player controls. The fullscreen button exists but is hidden behind `<section class="all4-brandhubs-details__controls">`. Use double-click on the video center to go fullscreen instead. The `--precondition playing` ensures the video is playing before we try to go fullscreen, and `--postcondition playing` ensures we didn't accidentally pause it.
 
 ### BBC iPlayer
 
