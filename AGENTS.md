@@ -78,9 +78,8 @@ Run `./tv-remote.js --help` for full list. Key commands:
 ./tv-remote.js is-playing
 ./tv-remote.js is-fullscreen
 
-# Accessibility snapshot (PREFERRED for finding elements)
+# Accessibility snapshot (for finding elements if you're confused!)
 ./tv-remote.js snapshot
-./tv-remote.js snapshot --filter "play"
 
 # OCR (legacy, less reliable)
 ./tv-remote.js detect
@@ -124,7 +123,7 @@ Available conditions:
 
 ### Netflix
 
-**Basic flow (when already on a profile):**
+A basic flow might look like:
 
 ```bash
 ./tv-remote.js goto --url "https://www.netflix.com/search?q=motherland" && \
@@ -133,27 +132,10 @@ Available conditions:
 ./tv-remote.js type --text f --postcondition fullscreen
 ```
 
-**With profile selection:**
-
-Netflix often shows a "Who's watching?" profile selection screen. Handle it like this:
-
-```bash
-# First, navigate and check if profile selection is needed
-./tv-remote.js goto --url "https://www.netflix.com"
-
-# If you see the profile selection screen, click the desired profile
-./tv-remote.js click --text "YourProfileName"
-
-# Then continue with search
-./tv-remote.js goto --url "https://www.netflix.com/search?q=motherland" && \
-./tv-remote.js click --text "Motherland" --exact --nth 1 && \
-./tv-remote.js click --selector button --text "/Play|Resume/" --postcondition "url:/watch" && \
-./tv-remote.js type --text f --postcondition fullscreen
-```
-
-**Detecting profile screen:** Use `./tv-remote.js snapshot --filter "Who"` - if it shows "Who's watching?" you need to select a profile first.
+**Detecting profile screen:** Use `./tv-remote.js snapshot` - if it shows something like "Who's watching?" you need to select a profile first.
 
 **Notes:**
+
 - Netflix search shows both suggestion links and show tiles. The tiles have aria-labels but empty text content. Use `--exact --nth 1` to skip the suggestion and click the actual show tile.
 - If you get redirected to the profile selection screen after navigating, the URL will contain `/browse` or show the profile picker.
 
@@ -166,7 +148,7 @@ Netflix often shows a "Who's watching?" profile selection screen. Handle it like
 ./tv-remote.js click-coordinates --x 517 --y 400 --double --precondition playing --postcondition playing --postcondition fullscreen
 ```
 
-Note: Channel 4 has an overlay that covers the video player controls. The fullscreen button exists but is hidden behind `<section class="all4-brandhubs-details__controls">`. Use double-click on the video center to go fullscreen instead. The `--precondition playing` ensures the video is playing before we try to go fullscreen, and `--postcondition playing` ensures we didn't accidentally pause it.
+Note: Channel 4 sometimes has an overlay that covers the video player controls. The fullscreen button exists but is hidden behind `<section class="all4-brandhubs-details__controls">`. Use double-click on the video center to go fullscreen instead. The `--precondition playing` ensures the video is playing before we try to go fullscreen, and `--postcondition playing` ensures we didn't accidentally pause it.
 
 ### BBC iPlayer
 
@@ -179,7 +161,8 @@ Note: Channel 4 has an overlay that covers the video player controls. The fullsc
 ```
 
 **Notes:**
-- BBC iPlayer has a 3-step navigation: Search results → Show page → Episode detail page
+
+- BBC iPlayer often has a 3-step navigation: Search results → Show page → Episode detail page
 - On the show page, look for "Start watching" (fresh) or "X mins left" (resuming)
 - On the episode page, click the "Play [Show Name]" button
 - BBC iPlayer uses a nested shadow DOM for video (`smp-toucan-player > smp-playback > video`), which `isPlaying` now handles correctly
@@ -191,7 +174,7 @@ Note: Channel 4 has an overlay that covers the video player controls. The fullsc
 If the user asks to watch a show but doesn't specify which streaming service, **use Google to find out**:
 
 ```bash
-./tv-remote.js goto --url "https://www.google.com/search?q=watch+SHOW+NAME+uk+streaming"
+./tv-remote.js goto --url "https://www.google.com/search?q=watch+SHOW+NAME+streaming"
 ```
 
 Then read the page text to see which platform is listed (Channel 4, Netflix, BBC iPlayer, etc.). Google results typically show the streaming service prominently at the top.
@@ -204,19 +187,9 @@ Example workflow:
 
 ```bash
 # 1. Navigate to the page
-./tv-remote.js goto --url "https://www.bbc.co.uk/iplayer/search?q=industry"
-
-# 2. Find the show using snapshot
-./tv-remote.js snapshot --filter "Industry"
-# Output: link: "Industry" [210,369]
-
-# 3. Click by text (auto-waits for element)
-./tv-remote.js click --text "Industry"
-
-# 4. Click play (regex matches Play or Resume)
-./tv-remote.js click --selector button --text "/Play|Resume/"
-
-# 5. Go fullscreen
+./tv-remote.js goto --url "https://www.bbc.co.uk/iplayer/search?q=industry" && \
+./tv-remote.js click --text "Industry" && \
+./tv-remote.js click --selector button --text "/Play|Resume/" && \
 ./tv-remote.js click-coordinates --x 517 --y 400 --double --postcondition fullscreen
 ```
 
