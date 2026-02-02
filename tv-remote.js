@@ -389,7 +389,7 @@ const router = t.router({
     .mutation(({ input }) => {
       const clickResult = remote.jsClick({ selector: input.selector, text: input.text, exact: input.exact, nth: input.nth, timeout: input.wait });
       if (!clickResult.clicked) {
-        return { ...clickResult, success: false };
+        throw new Error(clickResult.error + (clickResult.matches ? `: ${clickResult.matches.join(', ')}` : ''));
       }
       return { ...clickResult, success: true };
     }),

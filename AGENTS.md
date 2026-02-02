@@ -111,13 +111,14 @@ Available conditions:
 
 ## Recipes
 
+**Chain commands with `&&`** to run them in sequence. If any command fails, the chain stops immediately and returns control to the agent. This is faster than running commands one at a time since it avoids LLM round-trips.
+
 ### Netflix
 
 ```bash
-# Search and play a show
-./tv-remote.js goto --url "https://www.netflix.com/search?q=motherland"
-./tv-remote.js click --text "Motherland" --exact --nth 1   # Click show tile (not suggestion)
-./tv-remote.js click --selector button --text "/Play|Resume/"
+./tv-remote.js goto --url "https://www.netflix.com/search?q=motherland" && \
+./tv-remote.js click --text "Motherland" --exact --nth 1 && \
+./tv-remote.js click --selector button --text "/Play|Resume/" && \
 ./tv-remote.js click-coordinates --x 517 --y 500 --double --postcondition fullscreen
 ```
 
@@ -126,20 +127,18 @@ Note: Netflix search shows both suggestion links and show tiles. The tiles have 
 ### Channel 4
 
 ```bash
-# Search and play a show
-./tv-remote.js goto --url "https://www.channel4.com"
-./tv-remote.js click --text "First Dates"
-./tv-remote.js click --selector button --text "Play"
+./tv-remote.js goto --url "https://www.channel4.com" && \
+./tv-remote.js click --text "First Dates" && \
+./tv-remote.js click --selector button --text "Play" && \
 ./tv-remote.js click-coordinates --x 517 --y 350 --double --postcondition fullscreen
 ```
 
 ### BBC iPlayer
 
 ```bash
-# Search and play a show
-./tv-remote.js goto --url "https://www.bbc.co.uk/iplayer/search?q=industry"
-./tv-remote.js click --text "Industry"
-./tv-remote.js click --selector button --text "/Play|Resume/"
+./tv-remote.js goto --url "https://www.bbc.co.uk/iplayer/search?q=industry" && \
+./tv-remote.js click --text "Industry" && \
+./tv-remote.js click --selector button --text "/Play|Resume/" && \
 ./tv-remote.js click-coordinates --x 517 --y 400 --double --postcondition fullscreen
 ```
 
