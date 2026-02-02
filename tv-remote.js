@@ -83,7 +83,7 @@ end tell`;
 
   /** Check if video is playing */
   isVideoPlaying() {
-    const code = `(function(){var v=document.querySelector('video');if(!v)return{playing:false};return{playing:!v.paused&&!v.ended&&v.readyState>2,paused:v.paused}})()`;
+    const code = `(function(){var v=document.querySelector('video');if(!v)return JSON.stringify({playing:false});return JSON.stringify({playing:!v.paused&&!v.ended&&v.readyState>2,paused:v.paused})})()`;
     const result = this.executeJs(code);
     try {
       return JSON.parse(result || "{}");
