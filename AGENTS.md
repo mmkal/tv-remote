@@ -15,7 +15,7 @@ This is a hands-free TV browser automation program that runs on a Mac Mini conne
 ## Prerequisites
 
 1. Install cliclick: `brew install cliclick`
-2. Install deps: `npm install`
+2. Install deps: `pnpm install`
 3. **Enable Chrome JavaScript from Apple Events**:
    - Open Chrome
    - Go to **View > Developer > Allow JavaScript from Apple Events**
@@ -47,16 +47,19 @@ Run `./tv-remote.js --help` for full list. Key commands:
 ./tv-remote.js info                    # Get Chrome URL, title, position
 
 # Click by coordinates
-./tv-remote.js click --x 500 --y 400
-./tv-remote.js click --x 500 --y 400 --double   # Double-click
+./tv-remote.js click-coordinates --x 500 --y 400
+./tv-remote.js click-coordinates --x 500 --y 400 --double   # Double-click
 
 # Click by text or CSS selector (PREFERRED)
-./tv-remote.js jsclick --target "Play"
-./tv-remote.js jsclick --target ".play-button" --selector
+./tv-remote.js click --text "Play"
+./tv-remote.js click --selector "button" --text "Play"
+./tv-remote.js click --text "Motherland" --exact           # Exact match
+./tv-remote.js click --text "Motherland" --exact --nth 1   # 2nd exact match
+./tv-remote.js click --text "/Play|Resume/"                # Regex match
 
 # With conditions (pre/post)
-./tv-remote.js jsclick --target "Play" --postcondition playing
-./tv-remote.js click --x 584 --y 550 --double --postcondition fullscreen
+./tv-remote.js click --text "Play" --postcondition playing
+./tv-remote.js click-coordinates --x 584 --y 550 --double --postcondition fullscreen
 
 # Keyboard
 ./tv-remote.js key --key space
@@ -78,9 +81,21 @@ Run `./tv-remote.js --help` for full list. Key commands:
 ./tv-remote.js calibrate
 ```
 
+## Click Command Options
+
+The `click` command is the primary way to interact with elements:
+
+- `--selector` - CSS selector (default: `a,button,[role=button]`)
+- `--text` - Filter by text content or aria-label (supports regex with `/pattern/`)
+- `--exact` - Require exact text match instead of substring
+- `--nth` - Click nth match (0-indexed) when multiple elements found
+- `--wait` - Max time (ms) to wait for element (default: 5000)
+
+The click command **auto-waits** up to 5 seconds for elements to appear, polling every 250ms. No need for manual sleeps between navigation and clicking.
+
 ## Conditions for --precondition and --postcondition
 
-Both `click` and `jsclick` support conditions:
+Both `click` and `click-coordinates` support conditions:
 
 - `--precondition` - Must be true BEFORE clicking (fails fast, 500ms timeout)
 - `--postcondition` - Wait for this AFTER clicking (default 5s timeout)
@@ -94,23 +109,45 @@ Available conditions:
 - `url:/watch` - URL contains "/watch"
 - `el:.play-button` - Element with selector exists
 
-Examples:
+## Recipes
+
+### Netflix
+
 ```bash
-# Click play and wait for video to start
-./tv-remote.js jsclick --target "Play" --postcondition playing
+# Search and play a show
+./tv-remote.js goto --url "https://www.netflix.com/search?q=motherland"
+./tv-remote.js click --text "Motherland" --exact --nth 1   # Click show tile (not suggestion)
+./tv-remote.js click --selector button --text "/Play|Resume/"
+./tv-remote.js click-coordinates --x 517 --y 500 --double --postcondition fullscreen
+```
 
-# Double-click video center and wait for fullscreen
-./tv-remote.js click --x 584 --y 550 --double --postcondition fullscreen
+Note: Netflix search shows both suggestion links and show tiles. The tiles have aria-labels but empty text content. Use `--exact --nth 1` to skip the suggestion and click the actual show tile.
 
-# Only click if we're on a video page
-./tv-remote.js jsclick --target "Play" --precondition "url:/watch" --postcondition playing
+### Channel 4
+
+```bash
+# Search and play a show
+./tv-remote.js goto --url "https://www.channel4.com"
+./tv-remote.js click --text "First Dates"
+./tv-remote.js click --selector button --text "Play"
+./tv-remote.js click-coordinates --x 517 --y 350 --double --postcondition fullscreen
+```
+
+### BBC iPlayer
+
+```bash
+# Search and play a show
+./tv-remote.js goto --url "https://www.bbc.co.uk/iplayer/search?q=industry"
+./tv-remote.js click --text "Industry"
+./tv-remote.js click --selector button --text "/Play|Resume/"
+./tv-remote.js click-coordinates --x 517 --y 400 --double --postcondition fullscreen
 ```
 
 ## Guidelines for AI Agents
 
-### Preferred Approach: Accessibility Snapshot + jsclick
+### Preferred Approach: Accessibility Snapshot + click
 
-**Use `snapshot` to find elements, then `jsclick` to click them.**
+**Use `snapshot` to find elements, then `click` to click them.**
 
 Example workflow:
 ```bash
@@ -119,43 +156,47 @@ Example workflow:
 
 # 2. Find the show using snapshot
 ./tv-remote.js snapshot --filter "Industry"
-# Output: link: "Industry. Description: Five graduates want a job..." [210,369]
+# Output: link: "Industry" [210,369]
 
-# 3. Click by text (preferred) or coordinates (fallback)
-./tv-remote.js jsclick --target "Industry"
-# OR: ./tv-remote.js click --x 210 --y 369
+# 3. Click by text (auto-waits for element)
+./tv-remote.js click --text "Industry"
 
-# 4. Find and click play
-./tv-remote.js jsclick --target "Play" --postcondition playing
+# 4. Click play (regex matches Play or Resume)
+./tv-remote.js click --selector button --text "/Play|Resume/"
 
 # 5. Go fullscreen
-./tv-remote.js click --x 584 --y 550 --double --postcondition fullscreen
+./tv-remote.js click-coordinates --x 517 --y 400 --double --postcondition fullscreen
 ```
 
-### When jsclick Finds Multiple Elements
+### When click Finds Multiple Elements
 
-If multiple elements match, jsclick will error with a list of matches. Either:
-1. Use more specific text (e.g., "Play Episode 1" instead of "Play")
-2. Use CSS selector mode: `./tv-remote.js jsclick --target ".primary-play-btn" --selector`
+If multiple elements match, click will error with a list of matches. Options:
+1. Use `--exact` for exact text match
+2. Use `--nth N` to pick which match (0-indexed)
+3. Narrow with `--selector` (e.g., `--selector button`)
+4. Use more specific text or regex
 
 ### Fullscreen Video
 
-- **Netflix**: Double-click the center of the video player
-- **BBC iPlayer**: Double-click the center of the video player
-- **Channel 4**: Double-click the center of the video player
+Double-click the center of the video player:
+- **Netflix**: `./tv-remote.js click-coordinates --x 517 --y 500 --double`
+- **BBC iPlayer**: `./tv-remote.js click-coordinates --x 517 --y 400 --double`
+- **Channel 4**: `./tv-remote.js click-coordinates --x 517 --y 350 --double`
 
 ### Key Learnings
 
-1. **jsclick > coordinate click**: Text/selector clicking is more reliable than coordinates
-2. **Accessibility snapshot > OCR**: The `snapshot` command is far more reliable than `detect`
-3. **Use postconditions**: Don't assume clicks worked - verify with `--postcondition playing` etc.
-4. **Icon buttons need selectors**: Play icons often need CSS selectors, not text search
+1. **click auto-waits**: No need for manual sleeps - click waits up to 5s for elements
+2. **Text checks aria-label**: The `--text` filter checks both textContent and aria-label
+3. **Use regex for Play/Resume**: `/Play|Resume/` handles both fresh plays and resuming
+4. **Accessibility snapshot > OCR**: The `snapshot` command is far more reliable than `detect`
+5. **Use postconditions for fullscreen**: `--postcondition fullscreen` ensures it worked
 
 ### Don't Use
 
 1. Playwright/Playwriter - banned (see above)
 2. OCR for finding buttons - use accessibility snapshot instead
-3. Raw coordinate clicks when text/selector would work
+3. Manual sleeps - use click's auto-wait and postconditions instead
+4. Raw coordinate clicks when text/selector would work
 
 ## Vision Detection History
 

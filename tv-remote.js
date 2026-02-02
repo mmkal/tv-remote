@@ -169,22 +169,30 @@ end tell`;
   jsClick(opts) {
     const timeout = opts.timeout ?? 5000;
     const start = Date.now();
+    // Check if text is a regex pattern (starts and ends with /)
+    const isRegex = Boolean(opts.text?.startsWith('/') && opts.text?.endsWith('/'));
+    const textPattern = isRegex ? opts.text?.slice(1, -1) : opts.text;
     
     while (Date.now() - start < timeout) {
       const code = dedent`
         (function(){
           var selector = ${JSON.stringify(opts.selector)};
-          var searchText = ${JSON.stringify(opts.text)};
+          var searchText = ${JSON.stringify(textPattern)};
+          var isRegex = ${JSON.stringify(isRegex)};
           var exact = ${JSON.stringify(opts.exact || false)};
           var nth = ${JSON.stringify(opts.nth)};
           var els = Array.from(document.querySelectorAll(selector)).filter(function(e) {
             return e.offsetParent !== null;
           });
           if (searchText) {
-            var lower = searchText.toLowerCase();
             els = els.filter(function(e) {
-              var text = (e.getAttribute('aria-label') || e.textContent || '').toLowerCase().trim();
-              return exact ? text === lower : text.includes(lower);
+              var text = (e.getAttribute('aria-label') || e.textContent || '').trim();
+              if (isRegex) {
+                return new RegExp(searchText, 'i').test(text);
+              }
+              var lower = searchText.toLowerCase();
+              var textLower = text.toLowerCase();
+              return exact ? textLower === lower : textLower.includes(lower);
             });
           }
           if (els.length === 0) return JSON.stringify({ clicked: false, waiting: true, error: 'No elements found' });
