@@ -12,6 +12,14 @@ This is a hands-free TV browser automation program that runs on a Mac Mini conne
 - **Screenshot**: `screencapture` command
 - **Vision**: Apple Vision framework via `vision-detect.swift`
 
+## Prerequisites
+
+1. Install cliclick: `brew install cliclick`
+2. **Enable Chrome JavaScript from Apple Events**:
+   - Open Chrome
+   - Go to **View > Developer > Allow JavaScript from Apple Events**
+   - This allows querying the DOM for ARIA labels to find buttons that vision can't see (like play icons)
+
 ## ⚠️ IMPORTANT: Banned Technologies
 
 **Playwright and Playwriter are explicitly BANNED from this project.**

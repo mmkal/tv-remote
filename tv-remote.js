@@ -143,6 +143,61 @@ end tell`;
     return JSON.parse(result);
   }
 
+  /**
+   * Query DOM for clickable elements with ARIA labels
+   * Useful for finding buttons that vision can't detect (icons, play buttons)
+   */
+  queryAria(search = "") {
+    const script = `
+      tell application "Google Chrome"
+        tell active tab of front window
+          execute javascript "
+            JSON.stringify(
+              Array.from(document.querySelectorAll('a, button, [role=button], [aria-label]'))
+                .filter(el => el.offsetParent !== null)
+                .filter(el => {
+                  const aria = (el.getAttribute('aria-label') || '').toLowerCase();
+                  const text = (el.textContent || '').toLowerCase();
+                  const search = '${search}'.toLowerCase();
+                  return !search || aria.includes(search) || text.includes(search);
+                })
+                .slice(0, 30)
+                .map(el => {
+                  const rect = el.getBoundingClientRect();
+                  return {
+                    aria: el.getAttribute('aria-label') || '',
+                    text: (el.textContent || '').trim().substring(0, 50),
+                    x: Math.round(rect.x + rect.width/2),
+                    y: Math.round(rect.y + rect.height/2)
+                  };
+                })
+            );
+          "
+        end tell
+      end tell
+    `;
+    const result = execSync(`osascript -e '${script.replace(/'/g, "'\"'\"'")}'`, {
+      encoding: "utf-8",
+      timeout: 10000,
+    });
+    return JSON.parse(result.trim() || "[]");
+  }
+
+  /**
+   * Click element by ARIA label search
+   */
+  clickAria(search) {
+    const elements = this.queryAria(search);
+    if (elements.length === 0) {
+      console.error(`No element found matching: "${search}"`);
+      return null;
+    }
+    const el = elements[0];
+    console.log(`Found "${el.aria || el.text}" at ${el.x},${el.y}`);
+    this.click(el.x, el.y);
+    return el;
+  }
+
   async findAndClick(description) {
     console.log(`Looking for: "${description}"...`);
 
@@ -260,6 +315,15 @@ async function main() {
     case "calibrate": {
       const calibratePath = join(__dirname, "calibrate.html");
       remote.goto(`file://${calibratePath}`);
+      break;
+    }
+    case "aria": {
+      const elements = remote.queryAria(rest.join(" "));
+      console.log(JSON.stringify(elements, null, 2));
+      break;
+    }
+    case "click-aria": {
+      remote.clickAria(rest.join(" "));
       break;
     }
     default:
