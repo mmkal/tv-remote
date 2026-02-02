@@ -127,11 +127,12 @@ Note: Netflix search shows both suggestion links and show tiles. The tiles have 
 ### Channel 4
 
 ```bash
-./tv-remote.js goto --url "https://www.channel4.com" && \
-./tv-remote.js click --text "First Dates" && \
-./tv-remote.js click --selector button --text "Play" && \
-./tv-remote.js click-coordinates --x 517 --y 350 --double --postcondition fullscreen
+./tv-remote.js goto --url "https://www.channel4.com/programmes/first-dates" && \
+./tv-remote.js click --selector button --text "Play" --exact && \
+./tv-remote.js click --selector button --text "Select to go full screen mode"
 ```
+
+Note: Channel 4 uses embedded video fullscreen which doesn't trigger browser-level fullscreen. The `--postcondition fullscreen` won't work here. The video plays fullscreen within the page.
 
 ### BBC iPlayer
 
