@@ -108,7 +108,7 @@ end tell`;
 
   /**
    * Check if video is playing on the page
-   * Supports: BBC iPlayer (smp-toucan-player), Netflix, generic HTML5 video
+   * Checks actual video.paused state, not just element presence
    */
   isVideoPlaying() {
     const script = `
@@ -116,28 +116,20 @@ end tell`;
         tell active tab of front window
           execute javascript "
             (function() {
-              // BBC iPlayer
-              const bbcPlayer = document.querySelector('smp-toucan-player');
-              if (bbcPlayer) return JSON.stringify({playing: true, service: 'bbc-iplayer'});
-              
-              // Netflix
-              const netflixPlayer = document.querySelector('.watch-video, .NFPlayer');
-              if (netflixPlayer) return JSON.stringify({playing: true, service: 'netflix'});
-              
-              // ITV
-              const itvPlayer = document.querySelector('.itv-player, [data-testid=video-player]');
-              if (itvPlayer) return JSON.stringify({playing: true, service: 'itv'});
-              
-              // Channel 4
-              const c4Player = document.querySelector('.c4-player, .video-player');
-              if (c4Player) return JSON.stringify({playing: true, service: 'channel4'});
-              
-              // Generic HTML5 video
+              // Find video element
               const video = document.querySelector('video');
-              if (video && !video.paused) return JSON.stringify({playing: true, service: 'html5-video'});
-              if (video) return JSON.stringify({playing: false, service: 'html5-video-paused'});
+              if (!video) return JSON.stringify({playing: false, service: null});
               
-              return JSON.stringify({playing: false, service: null});
+              const isPlaying = !video.paused && !video.ended && video.readyState > 2;
+              
+              // Detect service
+              let service = 'html5-video';
+              if (document.querySelector('smp-toucan-player')) service = 'bbc-iplayer';
+              else if (document.querySelector('.watch-video, .NFPlayer') || location.hostname.includes('netflix')) service = 'netflix';
+              else if (location.hostname.includes('itv.com')) service = 'itv';
+              else if (location.hostname.includes('channel4')) service = 'channel4';
+              
+              return JSON.stringify({playing: isPlaying, service: service, paused: video.paused, readyState: video.readyState});
             })();
           "
         end tell
@@ -203,6 +195,87 @@ end tell`;
     } catch {
       return { clicked: false, error: result };
     }
+  }
+
+  /**
+   * JS click with wait for condition (like clickAndWait but using JS click)
+   */
+  jsClickAndWait(selector, options = {}) {
+    const timeout = options.timeout || 5000;
+    const startTime = Date.now();
+    const startUrl = this.getChromeInfo().url;
+
+    // Perform the JS click
+    const clickResult = this.jsClick(selector);
+    if (!clickResult.clicked) {
+      return { success: false, error: "Element not found", selector };
+    }
+
+    // Check condition in a loop
+    const checkCondition = () => {
+      if (options.urlContains) {
+        const currentUrl = this.getChromeInfo().url;
+        return currentUrl.includes(options.urlContains);
+      }
+      if (options.urlChanges) {
+        const currentUrl = this.getChromeInfo().url;
+        return currentUrl !== startUrl;
+      }
+      if (options.playing) {
+        return this.isVideoPlaying().playing;
+      }
+      if (options.fullscreen !== undefined) {
+        return this.isFullscreen() === options.fullscreen;
+      }
+      return true; // No condition specified
+    };
+
+    // Poll until condition met or timeout
+    while (Date.now() - startTime < timeout) {
+      if (checkCondition()) {
+        const elapsed = Date.now() - startTime;
+        const result = {
+          success: true,
+          clicked: clickResult.text,
+          elapsed: `${elapsed}ms`
+        };
+        if (options.urlContains || options.urlChanges) {
+          result.url = this.getChromeInfo().url;
+        }
+        if (options.playing) {
+          result.playing = this.isVideoPlaying();
+        }
+        if (options.fullscreen !== undefined) {
+          result.fullscreen = this.isFullscreen();
+        }
+        return result;
+      }
+      execSync("sleep 0.2");
+    }
+
+    // Timeout reached
+    const result = {
+      success: false,
+      clicked: clickResult.text,
+      timeout: `${timeout}ms`
+    };
+    if (options.urlContains) {
+      result.expected = `URL contains "${options.urlContains}"`;
+      result.actual = this.getChromeInfo().url;
+    }
+    if (options.urlChanges) {
+      result.expected = "URL to change";
+      result.actual = this.getChromeInfo().url;
+    }
+    if (options.playing) {
+      result.expected = "video playing";
+      result.actual = this.isVideoPlaying();
+    }
+    if (options.fullscreen !== undefined) {
+      result.expected = `fullscreen=${options.fullscreen}`;
+      result.actual = `fullscreen=${this.isFullscreen()}`;
+    }
+    return result;
   }
 
   goto(url) {
@@ -661,9 +734,38 @@ async function main() {
       break;
     }
     case "js-click": {
-      const result = remote.jsClick(rest.join(" "));
-      console.log(JSON.stringify(result));
-      if (!result.clicked) process.exit(1);
+      // Usage: js-click <selector> [--url-contains=X] [--url-changes] [--playing] [--fullscreen] [--timeout=5000]
+      const selectorParts = [];
+      const options = {};
+      for (const arg of rest) {
+        if (arg.startsWith("--url-contains=")) {
+          options.urlContains = arg.split("=")[1];
+        } else if (arg === "--url-changes") {
+          options.urlChanges = true;
+        } else if (arg === "--playing") {
+          options.playing = true;
+        } else if (arg === "--fullscreen") {
+          options.fullscreen = true;
+        } else if (arg === "--no-fullscreen") {
+          options.fullscreen = false;
+        } else if (arg.startsWith("--timeout=")) {
+          options.timeout = parseInt(arg.split("=")[1]);
+        } else {
+          selectorParts.push(arg);
+        }
+      }
+      const selector = selectorParts.join(" ");
+      
+      // If any wait options specified, use jsClickAndWait
+      if (options.urlContains || options.urlChanges || options.playing || options.fullscreen !== undefined) {
+        const result = remote.jsClickAndWait(selector, options);
+        console.log(JSON.stringify(result, null, 2));
+        if (!result.success) process.exit(1);
+      } else {
+        const result = remote.jsClick(selector);
+        console.log(JSON.stringify(result));
+        if (!result.clicked) process.exit(1);
+      }
       break;
     }
     default:
