@@ -5,8 +5,9 @@
  * Uses AppleScript to control Chrome and cliclick for mouse input
  */
 
-import { execSync } from "node:child_process";
-import { writeFileSync, unlinkSync } from "node:fs";
+import { exec } from "node:child_process";
+import { promisify } from "node:util";
+import { writeFile, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,6 +15,9 @@ import { initTRPC } from "@trpc/server";
 import { createCli } from "trpc-cli";
 import dedent from "dedent";
 import { z } from "zod";
+
+const execAsync = promisify(exec);
+const sleep = (/** @type {number} */ ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const VISION_SCRIPT = join(__dirname, "vision-detect.swift");
@@ -38,8 +42,8 @@ const ConditionSchema = z.union([ValidConditions, PrefixedCondition]);
 // ============================================================================
 
 class TVRemote {
-  /** @returns {{ url: string, title: string, x: number, y: number, w: number, h: number }} */
-  getChromeInfo() {
+  /** @returns {Promise<{ url: string, title: string, x: number, y: number, w: number, h: number }>} */
+  async getChromeInfo() {
     const script = `tell application "Google Chrome"
   set currentURL to URL of active tab of front window
   set pageTitle to title of active tab of front window
@@ -52,36 +56,36 @@ class TVRemote {
 end tell`;
     const tmpFile = join(tmpdir(), `tv-remote-info-${Date.now()}.scpt`);
     try {
-      writeFileSync(tmpFile, script, "utf-8");
-      const result = execSync(`osascript "${tmpFile}"`, { encoding: "utf-8", timeout: 5000 });
-      unlinkSync(tmpFile);
-      return JSON.parse(result.trim());
+      await writeFile(tmpFile, script, "utf-8");
+      const { stdout } = await execAsync(`osascript "${tmpFile}"`, { timeout: 5000 });
+      await unlink(tmpFile);
+      return JSON.parse(stdout.trim());
     } catch (err) {
       try {
-        unlinkSync(tmpFile);
+        await unlink(tmpFile);
       } catch {}
       throw new Error(`Chrome not accessible: ${/** @type {Error} */ (err).message}`);
     }
   }
 
-  focusChrome() {
-    execSync("osascript -e 'tell application \"Google Chrome\" to activate'");
+  async focusChrome() {
+    await execAsync("osascript -e 'tell application \"Google Chrome\" to activate'");
     // Wait for Chrome to actually become frontmost
-    execSync("sleep 0.3");
+    await sleep(300);
     // Verify Chrome is frontmost
-    const frontmost = execSync(
+    const { stdout } = await execAsync(
       "osascript -e 'tell application \"System Events\" to get name of first process whose frontmost is true'",
-      { encoding: "utf-8" },
-    ).trim();
+    );
+    const frontmost = stdout.trim();
     if (frontmost !== "Google Chrome") {
       throw new Error(`Failed to focus Chrome. Frontmost app is: ${frontmost}`);
     }
   }
 
   /** Check fullscreen by detecting menu bar presence */
-  isFullscreen() {
+  async isFullscreen() {
     try {
-      const result = this.detectText();
+      const result = await this.detectText();
       const menuBarItems = (result.elements || []).filter(
         (/** @type {{y: number}} */ e) => e.y < 50,
       );
@@ -92,24 +96,23 @@ end tell`;
   }
 
   /** Check if video is playing */
-  isVideoPlaying() {
-    // const code = `(function(){var v=document.querySelector('video');if(!v)return JSON.stringify({playing:false});return JSON.stringify({playing:!v.paused&&!v.ended&&v.readyState>2,paused:v.paused})})()`;
-    return this.executeFunction(function () {
+  async isVideoPlaying() {
+    return await this.executeFunction(function () {
       var v = document.querySelector("video");
       if (!v) return { playing: false };
       return { playing: !v.paused && !v.ended && v.readyState > 2, paused: v.paused };
     });
   }
 
-  /** @type {<F extends (...args: any) => any>(fn: F, ...args: NoInfer<Parameters<F>>) => NoInfer<ReturnType<F>>} */
-  executeFunction = (fn, ...args) => {
+  /** @type {<F extends (...args: any) => any>(fn: F, ...args: NoInfer<Parameters<F>>) => Promise<NoInfer<ReturnType<F>>>} */
+  executeFunction = async (fn, ...args) => {
     const code = `JSON.stringify((${fn.toString()})(${args.map((a) => JSON.stringify(a)).join(",")}))`;
-    const string = this.executeJs(code);
+    const string = await this.executeJs(code);
     return JSON.parse(string || "null");
   };
 
   /** Execute JavaScript in Chrome */
-  executeJs(/** @type {string} */ code) {
+  async executeJs(/** @type {string} */ code) {
     const script = `tell application "Google Chrome"
   tell active tab of front window
     execute javascript ${JSON.stringify(code)}
@@ -117,21 +120,21 @@ end tell`;
 end tell`;
     const tmpFile = join(tmpdir(), `tv-remote-js-${Date.now()}.scpt`);
     try {
-      writeFileSync(tmpFile, script, "utf-8");
-      const result = execSync(`osascript "${tmpFile}"`, { encoding: "utf-8", timeout: 10000 });
-      unlinkSync(tmpFile);
-      return result.trim();
+      await writeFile(tmpFile, script, "utf-8");
+      const { stdout } = await execAsync(`osascript "${tmpFile}"`, { timeout: 10000 });
+      await unlink(tmpFile);
+      return stdout.trim();
     } catch {
       try {
-        unlinkSync(tmpFile);
+        await unlink(tmpFile);
       } catch {}
       return null;
     }
   }
 
   /** Check if element exists */
-  elementExists(/** @type {string} */ selector) {
-    return this.executeFunction((sel) => document.querySelector(sel) !== null, selector);
+  async elementExists(/** @type {string} */ selector) {
+    return await this.executeFunction((sel) => document.querySelector(sel) !== null, selector);
   }
 
   /**
@@ -139,14 +142,15 @@ end tell`;
    * @param {string} condition
    * @param {{ startUrl?: string }} ctx
    */
-  checkCondition(condition, ctx = {}) {
-    if (condition === "playing") return this.isVideoPlaying().playing;
-    if (condition === "paused") return this.isVideoPlaying().paused;
-    if (condition === "fullscreen") return this.isFullscreen();
-    if (condition === "not-fullscreen") return !this.isFullscreen();
-    if (condition === "url-changed") return this.getChromeInfo().url !== ctx.startUrl;
-    if (condition.startsWith("url:")) return this.getChromeInfo().url.includes(condition.slice(4));
-    if (condition.startsWith("el:")) return this.elementExists(condition.slice(3));
+  async checkCondition(condition, ctx = {}) {
+    if (condition === "playing") return (await this.isVideoPlaying()).playing;
+    if (condition === "paused") return (await this.isVideoPlaying()).paused;
+    if (condition === "fullscreen") return await this.isFullscreen();
+    if (condition === "not-fullscreen") return !(await this.isFullscreen());
+    if (condition === "url-changed") return (await this.getChromeInfo()).url !== ctx.startUrl;
+    if (condition.startsWith("url:"))
+      return (await this.getChromeInfo()).url.includes(condition.slice(4));
+    if (condition.startsWith("el:")) return await this.elementExists(condition.slice(3));
     return true;
   }
 
@@ -155,17 +159,21 @@ end tell`;
    * @param {string[]} conditions
    * @param {{ timeout: number, startUrl?: string }} opts
    */
-  waitForConditions(conditions, opts) {
+  async waitForConditions(conditions, opts) {
     if (conditions.length === 0) return { success: true };
     const start = Date.now();
     while (Date.now() - start < opts.timeout) {
-      const results = conditions.map((c) => ({ condition: c, met: this.checkCondition(c, opts) }));
+      const results = await Promise.all(
+        conditions.map(async (c) => ({ condition: c, met: await this.checkCondition(c, opts) })),
+      );
       if (results.every((r) => r.met)) {
         return { success: true, elapsed: Date.now() - start, conditions: results };
       }
-      execSync("sleep 0.2");
+      await sleep(200);
     }
-    const results = conditions.map((c) => ({ condition: c, met: this.checkCondition(c, opts) }));
+    const results = await Promise.all(
+      conditions.map(async (c) => ({ condition: c, met: await this.checkCondition(c, opts) })),
+    );
     return { success: false, timeout: opts.timeout, conditions: results };
   }
 
@@ -175,7 +183,7 @@ end tell`;
    * @param {{ selector: string, text?: string, exact?: boolean, nth?: number, timeout?: number }} opts
    * @param {(el: HTMLElement) => string | void} operate
    */
-  operateOnElement(opts, operate) {
+  async operateOnElement(opts, operate) {
     const _opts = opts;
     const timeout = opts.timeout ?? 5000;
     const start = Date.now();
@@ -249,9 +257,9 @@ end tell`;
     /** @type {{success: boolean, reason?: string}} */
     let result = { success: false, reason: "Not yet tried" };
     while (Date.now() - start < timeout) {
-      result = this.executeFunction(doOperate, opts, operate.toString());
+      result = await this.executeFunction(doOperate, opts, operate.toString());
       if (result?.success) return result;
-      execSync("sleep 0.25");
+      await sleep(250);
     }
 
     const detail = Object.entries({ ...opts })
@@ -260,44 +268,43 @@ end tell`;
     throw new Error(`Timed out waiting for element: ${result.reason} (${detail})`);
   }
 
-  goto(/** @type {string} */ url) {
+  async goto(/** @type {string} */ url) {
     const escaped = url.replace(/"/g, '\\"');
     const script = `tell application "Google Chrome" to set URL of active tab of front window to "${escaped}"`;
-    execSync(`osascript -e '${script}'`);
+    await execAsync(`osascript -e '${script}'`);
     return { navigated: url };
   }
 
-  click(/** @type {number} */ x, /** @type {number} */ y) {
-    this.focusChrome();
-    execSync(`cliclick c:${x},${y}`);
+  async click(/** @type {number} */ x, /** @type {number} */ y) {
+    await this.focusChrome();
+    await execAsync(`cliclick c:${x},${y}`);
     return { clicked: { x, y } };
   }
 
-  doubleClick(/** @type {number} */ x, /** @type {number} */ y) {
-    this.focusChrome();
-    execSync("sleep 0.2");
-    execSync(`cliclick dc:${x},${y}`);
+  async doubleClick(/** @type {number} */ x, /** @type {number} */ y) {
+    await this.focusChrome();
+    await sleep(200);
+    await execAsync(`cliclick dc:${x},${y}`);
     return { doubleClicked: { x, y } };
   }
 
-  pressKey(/** @type {string} */ key) {
-    this.focusChrome();
-    execSync(`cliclick kp:${key}`);
+  async pressKey(/** @type {string} */ key) {
+    await this.focusChrome();
+    await execAsync(`cliclick kp:${key}`);
     return { pressed: key };
   }
 
-  typeText(/** @type {string} */ text) {
-    this.focusChrome();
-    execSync(`cliclick t:${text}`);
+  async typeText(/** @type {string} */ text) {
+    await this.focusChrome();
+    await execAsync(`cliclick t:${text}`);
     return { typed: text };
   }
 
-  detectText() {
-    const result = execSync(`${VISION_SCRIPT} capture`, {
-      encoding: "utf-8",
+  async detectText() {
+    const { stdout } = await execAsync(`${VISION_SCRIPT} capture`, {
       maxBuffer: 10 * 1024 * 1024,
     });
-    return JSON.parse(result);
+    return JSON.parse(stdout);
   }
 
   /** Get accessibility snapshot */
@@ -340,8 +347,8 @@ end tell`;
     });
   }
 
-  printSnapshot(/** @type {string} */ search = "") {
-    const elements = this.snapshot();
+  async printSnapshot(/** @type {string} */ search = "") {
+    const elements = await this.snapshot();
     const searchLower = search.toLowerCase();
     const filtered = search
       ? elements.filter(
@@ -386,11 +393,11 @@ const conditionProcedure = t.procedure
     const preconditions = input.precondition || [];
     const postconditions = input.postcondition || [];
     const timeout = input.timeout;
-    const startUrl = remote.getChromeInfo().url;
+    const startUrl = (await remote.getChromeInfo()).url;
 
     // Check preconditions (short timeout, fail fast)
     if (preconditions.length > 0) {
-      const precheck = remote.waitForConditions(preconditions, { timeout: 500, startUrl });
+      const precheck = await remote.waitForConditions(preconditions, { timeout: 500, startUrl });
       if (!precheck.success) {
         const failed = preconditions.filter((_, i) => !precheck.conditions?.[i]?.met);
         throw new Error(`Precondition not met: ${failed.join(", ")}`);
@@ -402,7 +409,7 @@ const conditionProcedure = t.procedure
 
     // Check postconditions if the action succeeded
     if (postconditions.length > 0 && result.ok) {
-      const postcheck = remote.waitForConditions(postconditions, { timeout, startUrl });
+      const postcheck = await remote.waitForConditions(postconditions, { timeout, startUrl });
       if (!postcheck.success) {
         const failed = postconditions.filter((_, i) => !postcheck.conditions?.[i]?.met);
         throw new Error(`Postcondition not met: ${failed.join(", ")}`);
@@ -442,10 +449,10 @@ const router = t.router({
         double: z.boolean().optional().describe("Double-click instead of single click"),
       }),
     )
-    .mutation(({ input }) => {
+    .mutation(async ({ input }) => {
       const clickResult = input.double
-        ? remote.doubleClick(input.x, input.y)
-        : remote.click(input.x, input.y);
+        ? await remote.doubleClick(input.x, input.y)
+        : await remote.click(input.x, input.y);
       return { ...clickResult, success: true };
     }),
 
@@ -495,10 +502,10 @@ const router = t.router({
   // Status
   status: t.procedure
     .meta({ description: "Get current status (playing, fullscreen, URL)" })
-    .query(() => ({
-      ...remote.getChromeInfo(),
-      ...remote.isVideoPlaying(),
-      fullscreen: remote.isFullscreen(),
+    .query(async () => ({
+      ...(await remote.getChromeInfo()),
+      ...(await remote.isVideoPlaying()),
+      fullscreen: await remote.isFullscreen(),
     })),
 
   "is-playing": t.procedure
@@ -507,7 +514,7 @@ const router = t.router({
 
   "is-fullscreen": t.procedure
     .meta({ description: "Check if browser is in fullscreen mode" })
-    .query(() => ({ fullscreen: remote.isFullscreen() })),
+    .query(async () => ({ fullscreen: await remote.isFullscreen() })),
 
   // Accessibility
   snapshot: t.procedure
@@ -519,17 +526,17 @@ const router = t.router({
         })
         .optional(),
     )
-    .query(({ input }) => {
-      const output = remote.printSnapshot(input?.filter || "");
+    .query(async ({ input }) => {
+      const output = await remote.printSnapshot(input?.filter || "");
       console.log(output);
-      return { elements: remote.snapshot().length };
+      return { elements: (await remote.snapshot()).length };
     }),
 
   // OCR (legacy, less reliable)
   detect: t.procedure
     .meta({ description: "Detect text on screen using OCR (less reliable than snapshot)" })
-    .query(() => {
-      const result = remote.detectText();
+    .query(async () => {
+      const result = await remote.detectText();
       return result.elements?.slice(0, 20) || [];
     }),
 
