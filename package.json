@@ -1,0 +1,25 @@
+{
+  "name": "tv-remote",
+  "version": "1.0.0",
+  "description": "Hands-free TV browser automation with Apple Vision",
+  "main": "tv-remote.js",
+  "type": "module",
+  "scripts": {
+    "start": "node tv-remote.js",
+    "test": "node tv-remote.js calibrate"
+  },
+  "bin": {
+    "tv": "./tv-remote.js",
+    "tv-remote": "./tv-remote.js"
+  },
+  "keywords": [
+    "automation",
+    "netflix",
+    "bbc",
+    "iplayer",
+    "vision",
+    "accessibility"
+  ],
+  "author": "",
+  "license": "MIT"
+}

@@ -1,0 +1,262 @@
+#!/usr/bin/env node
+/**
+ * TV Remote - Screen-based browser automation with Apple Vision
+ * Fast, local text detection using native macOS Vision framework
+ */
+
+import { execSync } from "node:child_process";
+import { writeFileSync, unlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const VISION_SCRIPT = join(__dirname, "vision-detect.swift");
+const OUTPUT_DIR = join(__dirname, "output");
+
+class TVRemote {
+  /**
+   * Detect if Chrome is on extended display and get offset
+   */
+  getDisplayOffset(chromeInfo) {
+    // Main display width - approximate for Retina displays
+    const mainDisplayWidth = 1728;
+
+    if (chromeInfo.x >= mainDisplayWidth) {
+      return { x: mainDisplayWidth, y: 0, display: 2 };
+    }
+    return { x: 0, y: 0, display: 1 };
+  }
+
+  /**
+   * Get Chrome window info
+   */
+  getChromeInfo() {
+    const systemEventsScript = `
+      tell application "Google Chrome"
+        set currentURL to URL of active tab of front window
+        set pageTitle to title of active tab of front window
+      end tell
+      tell application "System Events"
+        tell process "Google Chrome"
+          set win to window 1
+          set winPos to position of win
+          set winSize to size of win
+          return "{\\"url\\": \\"" & currentURL & "\\", \\"title\\": \\"" & pageTitle & "\\", \\"x\\": " & (item 1 of winPos) & ", \\"y\\": " & (item 2 of winPos) & ", \\"w\\": " & (item 1 of winSize) & ", \\"h\\": " & (item 2 of winSize) & "}"
+        end tell
+      end tell
+    `;
+
+    try {
+      const result = execSync(`osascript -e '${systemEventsScript}'`, {
+        encoding: "utf-8",
+        timeout: 5000,
+      });
+      return JSON.parse(result.trim());
+    } catch (err) {
+      return this.getChromeInfoFallback();
+    }
+  }
+
+  getChromeInfoFallback() {
+    const fallbackScript = `tell application "Google Chrome"
+  set currentURL to URL of active tab of front window
+  set pageTitle to title of active tab of front window
+  set winBounds to bounds of front window
+  set winX to item 1 of winBounds
+  set winY to item 2 of winBounds
+  set winW to (item 3 of winBounds) - winX
+  set winH to (item 4 of winBounds) - winY
+  return "{\"url\": \"" & currentURL & "\", \"title\": \"" & pageTitle & "\", \"x\": " & winX & ", \"y\": " & winY & ", \"w\": " & winW & ", \"h\": " & winH & "}"
+end tell`;
+
+    const tmpFile = join(tmpdir(), `tv-remote-chrome-${Date.now()}.scpt`);
+
+    try {
+      writeFileSync(tmpFile, fallbackScript, "utf-8");
+      const result = execSync(`osascript "${tmpFile}"`, {
+        encoding: "utf-8",
+        timeout: 5000,
+      });
+      unlinkSync(tmpFile);
+      return JSON.parse(result.trim());
+    } catch (err) {
+      try {
+        unlinkSync(tmpFile);
+      } catch {}
+      throw new Error(`Chrome not accessible: ${err.message}`);
+    }
+  }
+
+  focusChrome() {
+    execSync("osascript -e 'tell application \"Google Chrome\" to activate'");
+  }
+
+  goto(url) {
+    const script = `
+      tell application "Google Chrome"
+        set URL of active tab of front window to "${url}"
+      end tell
+    `;
+    execSync(`osascript -e '${script}'`);
+    console.log(JSON.stringify({ navigated: url }));
+  }
+
+  click(x, y) {
+    this.focusChrome();
+    execSync(`cliclick c:${x},${y}`);
+    console.log(JSON.stringify({ clicked: `${x},${y}` }));
+  }
+
+  doubleClick(x, y) {
+    this.focusChrome();
+    execSync(`cliclick dc:${x},${y}`);
+    console.log(JSON.stringify({ doubleClicked: `${x},${y}` }));
+  }
+
+  type(text) {
+    this.focusChrome();
+    execSync(`cliclick t:"${text}"`);
+    console.log(JSON.stringify({ typed: text }));
+  }
+
+  pressKey(key) {
+    this.focusChrome();
+    execSync(`cliclick kp:${key}`);
+    console.log(JSON.stringify({ pressed: key }));
+  }
+
+  detectText() {
+    const result = execSync(`${VISION_SCRIPT} capture`, {
+      encoding: "utf-8",
+      maxBuffer: 10 * 1024 * 1024,
+    });
+    return JSON.parse(result);
+  }
+
+  findText(searchText) {
+    const result = execSync(`${VISION_SCRIPT} find "${searchText}"`, {
+      encoding: "utf-8",
+    });
+    return JSON.parse(result);
+  }
+
+  async findAndClick(description) {
+    console.log(`Looking for: "${description}"...`);
+
+    const chromeInfo = this.getChromeInfo();
+    const offset = this.getDisplayOffset(chromeInfo);
+
+    const chromeBounds = {
+      minX: chromeInfo.x - offset.x,
+      maxX: chromeInfo.x - offset.x + chromeInfo.w,
+      minY: chromeInfo.y - offset.y,
+      maxY: chromeInfo.y - offset.y + chromeInfo.h,
+    };
+
+    console.log(
+      `Chrome window: ${chromeBounds.minX},${chromeBounds.minY} to ${chromeBounds.maxX},${chromeBounds.maxY}`,
+    );
+
+    const allText = this.detectText();
+
+    const searchLower = description.toLowerCase();
+    const matches = (allText.elements || []).filter((el) => {
+      const inWindow =
+        el.x >= chromeBounds.minX &&
+        el.x <= chromeBounds.maxX &&
+        el.y >= chromeBounds.minY &&
+        el.y <= chromeBounds.maxY;
+      const textMatch = el.text?.toLowerCase().includes(searchLower);
+      return inWindow && textMatch;
+    });
+
+    if (matches.length === 0) {
+      console.error(`Could not find: "${description}"`);
+      const texts = (allText.elements || [])
+        .filter((el) => el.x >= chromeBounds.minX && el.x <= chromeBounds.maxX)
+        .map((e) => e.text)
+        .slice(0, 10);
+      console.error("Available:", texts.join(", "));
+      return null;
+    }
+
+    const match = matches[0];
+    const clickX = match.x + offset.x;
+    const clickY = match.y + offset.y;
+    console.log(`Found "${match.text}" at ${clickX},${clickY}`);
+    this.click(clickX, clickY);
+
+    return { x: clickX, y: clickY, text: match.text };
+  }
+
+  showHelp() {
+    console.log(`
+TV Remote - Hands-free browser automation
+
+Usage: tv-remote <command> [args]
+
+Navigation:
+  goto <url>         Navigate to URL
+  find <text>        Find text on screen and click
+  detect             Show all detected text
+
+Control:
+  click <x> <y>      Click at coordinates
+  key <name>         Press key (space, esc, arrow-down, return)
+  fullscreen         Toggle fullscreen (F11)
+
+Examples:
+  tv-remote goto "https://www.netflix.com/search?q=runaway"
+  tv-remote find "Runaway"
+  tv-remote key space
+  tv-remote fullscreen
+`);
+  }
+}
+
+async function main() {
+  const remote = new TVRemote();
+  const args = process.argv.slice(2);
+  const command = args[0];
+  const rest = args.slice(1);
+
+  switch (command) {
+    case "info": {
+      console.log(JSON.stringify(remote.getChromeInfo()));
+      break;
+    }
+    case "goto": {
+      remote.goto(rest[0]);
+      break;
+    }
+    case "click": {
+      remote.click(parseInt(rest[0]), parseInt(rest[1]));
+      break;
+    }
+    case "key": {
+      remote.pressKey(rest[0]);
+      break;
+    }
+    case "fullscreen": {
+      remote.pressKey("f11");
+      break;
+    }
+    case "find": {
+      await remote.findAndClick(rest.join(" "));
+      break;
+    }
+    case "detect": {
+      const result = remote.detectText();
+      console.log(JSON.stringify(result.elements?.slice(0, 20) || [], null, 2));
+      break;
+    }
+    default:
+      remote.showHelp();
+  }
+}
+
+main().catch((err) => {
+  console.error("Error:", err.message);
+  process.exit(1);
+});

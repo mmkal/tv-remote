@@ -1,0 +1,22 @@
+# Output files
+output/
+*.png
+*.jpg
+*.scpt
+
+# macOS
+.DS_Store
+
+# Node
+node_modules/
+npm-debug.log*
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Temp files
+*.tmp
+*~
