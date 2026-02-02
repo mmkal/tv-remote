@@ -43,6 +43,9 @@ func captureAndDetect() -> [String: Any] {
                     let imageWidth = CGFloat(cgImage.width)
                     let imageHeight = CGFloat(cgImage.height)
                     
+                    // Get screen scale factor (2.0 for Retina displays)
+                    let scaleFactor = NSScreen.main?.backingScaleFactor ?? 2.0
+                    
                     let x = boundingBox.origin.x * imageWidth
                     let y = boundingBox.origin.y * imageHeight
                     let width = boundingBox.width * imageWidth
@@ -51,13 +54,14 @@ func captureAndDetect() -> [String: Any] {
                     // Vision uses bottom-left origin, convert to top-left
                     let screenY = imageHeight - y - height
                     
+                    // Convert from Retina pixels to screen points
                     elements.append([
                         "text": candidate.string,
                         "confidence": candidate.confidence,
-                        "x": Int(x + width/2),
-                        "y": Int(screenY + height/2),
-                        "width": Int(width),
-                        "height": Int(height)
+                        "x": Int((x + width/2) / scaleFactor),
+                        "y": Int((screenY + height/2) / scaleFactor),
+                        "width": Int(width / scaleFactor),
+                        "height": Int(height / scaleFactor)
                     ])
                 }
             }

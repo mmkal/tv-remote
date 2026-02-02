@@ -110,6 +110,8 @@ end tell`;
 
   doubleClick(x, y) {
     this.focusChrome();
+    // Small delay to ensure Chrome is focused before double-clicking
+    execSync("sleep 0.2");
     execSync(`cliclick dc:${x},${y}`);
     console.log(JSON.stringify({ doubleClicked: `${x},${y}` }));
   }
@@ -234,6 +236,10 @@ async function main() {
       remote.click(parseInt(rest[0]), parseInt(rest[1]));
       break;
     }
+    case "dblclick": {
+      remote.doubleClick(parseInt(rest[0]), parseInt(rest[1]));
+      break;
+    }
     case "key": {
       remote.pressKey(rest[0]);
       break;
@@ -249,6 +255,11 @@ async function main() {
     case "detect": {
       const result = remote.detectText();
       console.log(JSON.stringify(result.elements?.slice(0, 20) || [], null, 2));
+      break;
+    }
+    case "calibrate": {
+      const calibratePath = join(__dirname, "calibrate.html");
+      remote.goto(`file://${calibratePath}`);
       break;
     }
     default:
