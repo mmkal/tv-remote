@@ -198,6 +198,104 @@ end tell`;
     return el;
   }
 
+  /**
+   * Get accessibility snapshot of the page (like Playwright's accessibility snapshot)
+   * Returns a tree of interactive elements with their roles, names, and positions
+   */
+  snapshot() {
+    const script = `
+      tell application "Google Chrome"
+        tell active tab of front window
+          execute javascript "
+            (function() {
+              const interactiveRoles = new Set(['button', 'link', 'menuitem', 'option', 'tab', 'textbox', 'checkbox', 'radio', 'slider', 'spinbutton', 'combobox', 'searchbox', 'switch', 'menuitemcheckbox', 'menuitemradio', 'treeitem']);
+              const interactiveTags = new Set(['A', 'BUTTON', 'INPUT', 'SELECT', 'TEXTAREA', 'VIDEO', 'AUDIO']);
+              
+              function getAccessibleName(el) {
+                return el.getAttribute('aria-label') 
+                  || el.getAttribute('alt')
+                  || el.getAttribute('title')
+                  || el.getAttribute('placeholder')
+                  || (el.tagName === 'INPUT' && el.value)
+                  || (el.textContent || '').trim().substring(0, 60);
+              }
+              
+              function getRole(el) {
+                const explicit = el.getAttribute('role');
+                if (explicit) return explicit;
+                const tag = el.tagName;
+                if (tag === 'A' && el.href) return 'link';
+                if (tag === 'BUTTON') return 'button';
+                if (tag === 'INPUT') {
+                  const type = el.type || 'text';
+                  if (type === 'checkbox') return 'checkbox';
+                  if (type === 'radio') return 'radio';
+                  if (type === 'submit' || type === 'button') return 'button';
+                  return 'textbox';
+                }
+                if (tag === 'SELECT') return 'combobox';
+                if (tag === 'TEXTAREA') return 'textbox';
+                if (tag === 'VIDEO') return 'video';
+                if (tag === 'IMG') return 'img';
+                return null;
+              }
+              
+              const elements = [];
+              const seen = new Set();
+              
+              document.querySelectorAll('a, button, input, select, textarea, [role], [aria-label], video, audio, img[alt]').forEach(el => {
+                if (el.offsetParent === null && el.tagName !== 'INPUT') return;
+                if (seen.has(el)) return;
+                seen.add(el);
+                
+                const role = getRole(el);
+                const name = getAccessibleName(el);
+                if (!role && !name) return;
+                
+                const rect = el.getBoundingClientRect();
+                if (rect.width === 0 && rect.height === 0) return;
+                
+                elements.push({
+                  role: role || 'generic',
+                  name: name.replace(/\\\\s+/g, ' ').substring(0, 80),
+                  x: Math.round(rect.x + rect.width/2),
+                  y: Math.round(rect.y + rect.height/2),
+                  tag: el.tagName.toLowerCase()
+                });
+              });
+              
+              return JSON.stringify(elements);
+            })();
+          "
+        end tell
+      end tell
+    `;
+    const result = execSync(`osascript -e '${script.replace(/'/g, "'\"'\"'")}'`, {
+      encoding: "utf-8",
+      timeout: 10000,
+    });
+    return JSON.parse(result.trim() || "[]");
+  }
+
+  /**
+   * Print a concise accessibility snapshot (similar to Playwright)
+   */
+  printSnapshot(search = "") {
+    const elements = this.snapshot();
+    const searchLower = search.toLowerCase();
+    const filtered = search 
+      ? elements.filter(e => 
+          e.name.toLowerCase().includes(searchLower) || 
+          e.role.toLowerCase().includes(searchLower))
+      : elements;
+    
+    const lines = filtered.map(e => {
+      const pos = `[${e.x},${e.y}]`;
+      return `${e.role}: "${e.name}" ${pos}`;
+    });
+    return lines.join('\n');
+  }
+
   async findAndClick(description) {
     console.log(`Looking for: "${description}"...`);
 
@@ -324,6 +422,10 @@ async function main() {
     }
     case "click-aria": {
       remote.clickAria(rest.join(" "));
+      break;
+    }
+    case "snapshot": {
+      console.log(remote.printSnapshot(rest.join(" ")));
       break;
     }
     default:
