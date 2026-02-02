@@ -413,7 +413,7 @@ end tell`;
     ]);
     const header = [
       `URL: ${info.url}`,
-      `Video: ${videoStatus.playing ? "PLAYING" : videoStatus.paused ? "PAUSED" : "none"}`,
+      `Video: ${videoStatus?.playing ? "PLAYING" : videoStatus?.paused ? "PAUSED" : "none"}`,
       `Fullscreen: ${fullscreen ? "YES" : "no"}`,
     ].join(" | ");
     error.message += `\n\n${header}\n\nElements:\n${snapshot}`;
