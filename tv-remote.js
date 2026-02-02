@@ -106,6 +106,105 @@ end tell`;
     }
   }
 
+  /**
+   * Check if video is playing on the page
+   * Supports: BBC iPlayer (smp-toucan-player), Netflix, generic HTML5 video
+   */
+  isVideoPlaying() {
+    const script = `
+      tell application "Google Chrome"
+        tell active tab of front window
+          execute javascript "
+            (function() {
+              // BBC iPlayer
+              const bbcPlayer = document.querySelector('smp-toucan-player');
+              if (bbcPlayer) return JSON.stringify({playing: true, service: 'bbc-iplayer'});
+              
+              // Netflix
+              const netflixPlayer = document.querySelector('.watch-video, .NFPlayer');
+              if (netflixPlayer) return JSON.stringify({playing: true, service: 'netflix'});
+              
+              // ITV
+              const itvPlayer = document.querySelector('.itv-player, [data-testid=video-player]');
+              if (itvPlayer) return JSON.stringify({playing: true, service: 'itv'});
+              
+              // Channel 4
+              const c4Player = document.querySelector('.c4-player, .video-player');
+              if (c4Player) return JSON.stringify({playing: true, service: 'channel4'});
+              
+              // Generic HTML5 video
+              const video = document.querySelector('video');
+              if (video && !video.paused) return JSON.stringify({playing: true, service: 'html5-video'});
+              if (video) return JSON.stringify({playing: false, service: 'html5-video-paused'});
+              
+              return JSON.stringify({playing: false, service: null});
+            })();
+          "
+        end tell
+      end tell
+    `;
+    try {
+      const result = execSync(`osascript -e '${script.replace(/'/g, "'\"'\"'")}'`, {
+        encoding: "utf-8",
+        timeout: 10000,
+      });
+      return JSON.parse(result.trim());
+    } catch {
+      return { playing: false, service: null, error: true };
+    }
+  }
+
+  /**
+   * Execute JavaScript in Chrome and return result
+   */
+  executeJs(code) {
+    const escaped = code.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, ' ');
+    const script = `
+      tell application "Google Chrome"
+        tell active tab of front window
+          execute javascript "${escaped}"
+        end tell
+      end tell
+    `;
+    try {
+      const result = execSync(`osascript -e '${script.replace(/'/g, "'\"'\"'")}'`, {
+        encoding: "utf-8",
+        timeout: 10000,
+      });
+      return result.trim();
+    } catch (e) {
+      return null;
+    }
+  }
+
+  /**
+   * Click element by CSS selector or aria-label using JavaScript
+   * More reliable than coordinate clicking
+   */
+  jsClick(selector) {
+    const code = `
+      (function() {
+        let el = document.querySelector('${selector}');
+        if (!el) {
+          el = document.querySelector('[aria-label*="${selector}"]');
+        }
+        if (!el) {
+          const els = Array.from(document.querySelectorAll('a, button, [role=button]'));
+          el = els.find(e => (e.getAttribute('aria-label') || '').toLowerCase().includes('${selector}'.toLowerCase())
+            || (e.textContent || '').toLowerCase().includes('${selector}'.toLowerCase()));
+        }
+        if (el) { el.click(); return JSON.stringify({clicked: true, text: (el.getAttribute('aria-label') || el.textContent || '').substring(0, 50)}); }
+        return JSON.stringify({clicked: false});
+      })();
+    `;
+    const result = this.executeJs(code);
+    try {
+      return JSON.parse(result);
+    } catch {
+      return { clicked: false, error: result };
+    }
+  }
+
   goto(url) {
     const script = `
       tell application "Google Chrome"
@@ -554,6 +653,17 @@ async function main() {
     case "is-fullscreen": {
       const fullscreen = remote.isFullscreen();
       console.log(JSON.stringify({ fullscreen }));
+      break;
+    }
+    case "is-playing": {
+      const result = remote.isVideoPlaying();
+      console.log(JSON.stringify(result));
+      break;
+    }
+    case "js-click": {
+      const result = remote.jsClick(rest.join(" "));
+      console.log(JSON.stringify(result));
+      if (!result.clicked) process.exit(1);
       break;
     }
     default:
