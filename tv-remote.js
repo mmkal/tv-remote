@@ -22,18 +22,16 @@ const VISION_SCRIPT = join(__dirname, "vision-detect.swift");
 // Condition schemas for --precondition and --postcondition
 // ============================================================================
 
-const SimpleConditions = z.enum([
-  "playing",        // Video is playing
-  "paused",         // Video is paused
-  "fullscreen",     // Browser is fullscreen
-  "not-fullscreen", // Browser is not fullscreen
-  "url-changed",    // URL changed from before action
-]);
+// Conditions: playing, paused, fullscreen, not-fullscreen, url-changed, url:xxx, el:xxx
+const ValidConditions = z.enum(["playing", "paused", "fullscreen", "not-fullscreen", "url-changed"]);
+const PrefixedCondition = z.string().regex(/^(url:|el:)/);
+const ConditionSchema = z.union([ValidConditions, PrefixedCondition]);
 
-// For url: and el: prefixed conditions, we use a regex pattern
-const PrefixedCondition = z.string().regex(/^(url:|el:)/, "Must start with 'url:' or 'el:'");
-
-const ConditionSchema = z.union([SimpleConditions, PrefixedCondition]);
+/** Parse comma-separated conditions string into validated array */
+function parseConditions(/** @type {string | undefined} */ str) {
+  if (!str) return [];
+  return str.split(',').map(s => s.trim()).filter(Boolean).map(s => ConditionSchema.parse(s));
+}
 
 // ============================================================================
 // TVRemote - Core automation logic
@@ -257,6 +255,12 @@ end tell`;
     return { pressed: key };
   }
 
+  typeText(/** @type {string} */ text) {
+    this.focusChrome();
+    execSync(`cliclick t:${text}`);
+    return { typed: text };
+  }
+
   detectText() {
     const result = execSync(`${VISION_SCRIPT} capture`, {
       encoding: "utf-8",
@@ -297,51 +301,47 @@ end tell`;
 const t = initTRPC.meta().create();
 const remote = new TVRemote();
 
-// Shared input schema for condition options
-const ConditionInput = {
-  precondition: z.array(ConditionSchema).optional().describe("Conditions that must be true before action (fails fast)"),
-  postcondition: z.array(ConditionSchema).optional().describe("Conditions to wait for after action"),
-  timeout: z.number().optional().default(5000).describe("Timeout for postconditions in ms"),
-};
-
-/**
- * Middleware that handles precondition/postcondition checking
- * Stores startUrl in context, checks preconditions before, postconditions after
- */
-const withConditions = t.middleware(async ({ input, next, ctx }) => {
-  const opts = /** @type {{ precondition?: string[], postcondition?: string[], timeout?: number } | undefined} */ (input) || {};
-  const preconditions = opts.precondition || [];
-  const postconditions = opts.postcondition || [];
-  const timeout = opts.timeout || 5000;
-  const startUrl = remote.getChromeInfo().url;
-  
-  // Check preconditions (short timeout, fail fast)
-  if (preconditions.length > 0) {
-    const precheck = remote.waitForConditions(preconditions, { timeout: 500, startUrl });
-    if (!precheck.success) {
-      const failed = preconditions.filter((_, i) => !precheck.conditions?.[i]?.met);
-      throw new Error(`Precondition not met: ${failed.join(", ")}`);
+// Procedure with condition support - input is merged with any additional .input() calls
+const conditionProcedure = t.procedure
+  .input(z.object({
+    precondition: z.string().optional().describe("Conditions that must be true before action (comma-separated)"),
+    postcondition: z.string().optional().describe("Conditions to wait for after action (comma-separated)"),
+    timeout: z.number().default(5000).describe("Timeout for postconditions in ms"),
+  }))
+  .use(async ({ input, next, ctx }) => {
+    const preconditions = parseConditions(input.precondition);
+    const postconditions = parseConditions(input.postcondition);
+    const timeout = input.timeout;
+    const startUrl = remote.getChromeInfo().url;
+    
+    // Check preconditions (short timeout, fail fast)
+    if (preconditions.length > 0) {
+      const precheck = remote.waitForConditions(preconditions, { timeout: 500, startUrl });
+      if (!precheck.success) {
+        const failed = preconditions.filter((_, i) => !precheck.conditions?.[i]?.met);
+        throw new Error(`Precondition not met: ${failed.join(", ")}`);
+      }
     }
-  }
-  
-  // Run the actual procedure with startUrl in context
-  const result = await next({ ctx: { ...ctx, startUrl } });
-  
-  // Check postconditions if the action succeeded
-  if (postconditions.length > 0 && result.ok) {
-    const postcheck = remote.waitForConditions(postconditions, { timeout, startUrl });
-    // Merge postcondition results with the procedure result
-    return {
-      ...result,
-      data: { .../** @type {{}} */ (result.data), ...postcheck },
-    };
-  }
-  
-  return result;
-});
-
-// Procedure with condition support
-const conditionProcedure = t.procedure.use(withConditions);
+    
+    // Run the actual procedure with startUrl in context
+    const result = await next({ ctx: { ...ctx, startUrl } });
+    
+    // Check postconditions if the action succeeded
+    if (postconditions.length > 0 && result.ok) {
+      const postcheck = remote.waitForConditions(postconditions, { timeout, startUrl });
+      if (!postcheck.success) {
+        const failed = postconditions.filter((_, i) => !postcheck.conditions?.[i]?.met);
+        throw new Error(`Postcondition not met: ${failed.join(", ")}`);
+      }
+      // Merge postcondition results with the procedure result
+      return {
+        ...result,
+        data: { .../** @type {{}} */ (result.data), ...postcheck },
+      };
+    }
+    
+    return result;
+  });
 
 const router = t.router({
   // Navigation
@@ -349,7 +349,6 @@ const router = t.router({
     .meta({ description: "Navigate to URL" })
     .input(z.object({ 
       url: z.string().describe("URL to navigate to"),
-      ...ConditionInput,
     }))
     .mutation(({ input }) => remote.goto(input.url)),
 
@@ -364,7 +363,6 @@ const router = t.router({
       x: z.number().describe("X coordinate"),
       y: z.number().describe("Y coordinate"),
       double: z.boolean().optional().describe("Double-click instead of single click"),
-      ...ConditionInput,
     }))
     .mutation(({ input }) => {
       const clickResult = input.double
@@ -382,7 +380,6 @@ const router = t.router({
       exact: z.boolean().default(false).describe("Require exact text match"),
       nth: z.number().optional().describe("Click nth match (0-indexed) when multiple found"),
       wait: z.number().default(5000).describe("Max time (ms) to wait for element"),
-      ...ConditionInput,
     }).refine(data => data.selector || data.text, {
       message: "At least one of --selector or --text is required",
     }))
@@ -404,14 +401,19 @@ const router = t.router({
     .meta({ description: "Press a key (space, return, esc, f11, arrow-up, arrow-down, etc.)" })
     .input(z.object({ 
       key: z.string().describe("Key name"),
-      ...ConditionInput,
     }))
     .mutation(({ input }) => remote.pressKey(input.key)),
 
   fullscreen: conditionProcedure
     .meta({ description: "Toggle fullscreen mode (press F11)" })
-    .input(z.object({ ...ConditionInput }).optional())
     .mutation(() => remote.pressKey("f11")),
+
+  type: conditionProcedure
+    .meta({ description: "Type text (for keyboard shortcuts like 'f' for fullscreen)" })
+    .input(z.object({
+      text: z.string().describe("Text to type"),
+    }))
+    .mutation(({ input }) => remote.typeText(input.text)),
 
   // Status
   status: t.procedure
