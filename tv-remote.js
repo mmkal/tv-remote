@@ -131,10 +131,7 @@ end tell`;
 
   /** Check if element exists */
   elementExists(/** @type {string} */ selector) {
-    return this.executeFunction(
-      (sel) => document.querySelector(sel) !== null,
-      selector,
-    );
+    return this.executeFunction((sel) => document.querySelector(sel) !== null, selector);
   }
 
   /**
@@ -173,22 +170,23 @@ end tell`;
   }
 
   /**
-   * Click element by CSS selector and/or text filter
+   * Waits for an element to become visible and then operates on it
+   *
    * @param {{ selector: string, text?: string, exact?: boolean, nth?: number, timeout?: number }} opts
+   * @param {(el: HTMLElement) => string | void} operate
    */
-  jsClick(opts) {
+  operateOnElement(opts, operate) {
     const _opts = opts;
     const timeout = opts.timeout ?? 5000;
     const start = Date.now();
-    // Check if text is a regex pattern (starts and ends with /)
-    const isRegex = Boolean(opts.text?.startsWith("/") && opts.text?.endsWith("/"));
-    const textPattern = isRegex ? opts.text?.slice(1, -1) : opts.text;
 
     /**
      * @param {typeof _opts} opts
-     * @returns {string}
+     * @param {string} operateFnString
+     * @returns {{success: false; reason: string} | {success: true; result: string}}
      */
-    function doclick(opts) {
+    function doOperate(opts, operateFnString) {
+      const operateFn = new Function("el", `return (${operateFnString})(el)`);
       try {
         let els = Array.from(document.querySelectorAll(opts.selector)).filter(function (e) {
           return "offsetParent" in e && e.offsetParent !== null;
@@ -205,19 +203,18 @@ end tell`;
             return lower.includes(searchText);
           });
         }
-        if (els.length === 0)
-          return JSON.stringify({ success: false, reason: "No elements found" });
+        if (els.length === 0) return { success: false, reason: "No elements found" };
         if (typeof opts.nth === "number") {
           if (opts.nth < 0 || opts.nth >= els.length) {
-            return JSON.stringify({
+            return {
               success: false,
               reason: "Index out of range: " + opts.nth + ". Length: " + els.length + ".",
-            });
+            };
           }
           els = [els[opts.nth]];
         }
         if (els.length > 1) {
-          return JSON.stringify({
+          return {
             success: false,
             reason:
               "Multiple elements found:\n" +
@@ -226,7 +223,7 @@ end tell`;
                   (e.getAttribute("aria-label") || e.textContent || "").substring(0, 40).trim(),
                 )
                 .join("\n"),
-          });
+          };
         }
         const el = /** @type {HTMLElement} */ (els[0]);
         /* Check if element is actually visible (not covered by another element) */
@@ -236,27 +233,23 @@ end tell`;
         const topEl = document.elementFromPoint(centerX, centerY);
         if (topEl && !el.contains(topEl) && el !== topEl) {
           const coveringInfo = topEl.outerHTML.split(">")[0].trim() + " />";
-          return JSON.stringify({
+          return {
             success: false,
             reason: "Element is covered by: " + coveringInfo,
-          });
+          };
         }
 
-        el.click();
-        return JSON.stringify({ success: true });
+        const result = operateFn(el);
+        return { success: true, result };
       } catch (err) {
-        return JSON.stringify({ success: false, reason: String(err) });
+        return { success: false, reason: String(err) };
       }
     }
 
     /** @type {{success: boolean, reason?: string}} */
     let result = { success: false, reason: "Not yet tried" };
     while (Date.now() - start < timeout) {
-      const code = `(${doclick.toString()})(${JSON.stringify(opts)})`;
-      const jsResult = this.executeJs(code);
-      result = JSON.parse(
-        jsResult || JSON.stringify({ success: false, reason: "Failed to execute JavaScript" }),
-      );
+      result = this.executeFunction(doOperate, opts, operate.toString());
       if (result?.success) return result;
       execSync("sleep 0.25");
     }
@@ -312,35 +305,37 @@ end tell`;
     return this.executeFunction(() => {
       /** @type {{role: string, name: string, x: number, y: number}[]} */
       const els = [];
-      document
-        .querySelectorAll("a,button,input,select,textarea,[role],[aria-label],video")
-        .forEach((el) => {
-          if (el.offsetParent === null && el.tagName !== "INPUT") return;
-          const rect = el.getBoundingClientRect();
-          if (rect.width === 0 && rect.height === 0) return;
-          const role =
-            el.getAttribute("role") ||
-            /** @type {Record<string, string>} */ ({
-              A: "link",
-              BUTTON: "button",
-              INPUT: "textbox",
-              SELECT: "combobox",
-              VIDEO: "video",
-            })[el.tagName] ||
-            "generic";
-          const name =
-            el.getAttribute("aria-label") ||
-            el.getAttribute("alt") ||
-            el.getAttribute("title") ||
-            (el.textContent || "").trim().substring(0, 60);
-          if (!name) return;
-          els.push({
-            role,
-            name: name.replace(/\s+/g, " ").substring(0, 80),
-            x: Math.round(rect.x + rect.width / 2),
-            y: Math.round(rect.y + rect.height / 2),
-          });
+      /** @type {HTMLElement[]} */
+      const queryResult = /** @type {HTMLElement[]} */ Array.from(
+        document.querySelectorAll("a,button,input,select,textarea,[role],[aria-label],video"),
+      );
+      queryResult.forEach((el) => {
+        if (el.offsetParent === null && el.tagName !== "INPUT") return;
+        const rect = el.getBoundingClientRect();
+        if (rect.width === 0 && rect.height === 0) return;
+        const role =
+          el.getAttribute("role") ||
+          /** @type {Record<string, string>} */ ({
+            A: "link",
+            BUTTON: "button",
+            INPUT: "textbox",
+            SELECT: "combobox",
+            VIDEO: "video",
+          })[el.tagName] ||
+          "generic";
+        const name =
+          el.getAttribute("aria-label") ||
+          el.getAttribute("alt") ||
+          el.getAttribute("title") ||
+          (el.textContent || "").trim().substring(0, 60);
+        if (!name) return;
+        els.push({
+          role,
+          name: name.replace(/\s+/g, " ").substring(0, 80),
+          x: Math.round(rect.x + rect.width / 2),
+          y: Math.round(rect.y + rect.height / 2),
         });
+      });
       return els;
     });
   }
@@ -471,13 +466,7 @@ const router = t.router({
         }),
     )
     .mutation(({ input }) => {
-      return remote.jsClick({
-        selector: input.selector,
-        text: input.text,
-        exact: input.exact,
-        nth: input.nth,
-        timeout: input.wait,
-      });
+      return remote.operateOnElement(input, (el) => el.click());
     }),
 
   // Keyboard
