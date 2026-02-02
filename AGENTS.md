@@ -57,6 +57,14 @@ Run `./tv-remote.js --help` for full list. Key commands:
 ./tv-remote.js click --text "Motherland" --exact --nth 1   # 2nd exact match
 ./tv-remote.js click --text "/Play|Resume/"                # Regex match
 
+# Scroll element into view
+./tv-remote.js scroll --text "Episode 5"
+./tv-remote.js scroll --selector ".episode" --nth 4
+
+# Get text from element
+./tv-remote.js get-text --selector "h1"
+./tv-remote.js get-text --text "Episode" --nth 0
+
 # With conditions (pre/post)
 ./tv-remote.js click --text "Play" --postcondition playing
 ./tv-remote.js click-coordinates --x 584 --y 550 --double --postcondition fullscreen
@@ -116,6 +124,8 @@ Available conditions:
 
 ### Netflix
 
+**Basic flow (when already on a profile):**
+
 ```bash
 ./tv-remote.js goto --url "https://www.netflix.com/search?q=motherland" && \
 ./tv-remote.js click --text "Motherland" --exact --nth 1 && \
@@ -123,7 +133,29 @@ Available conditions:
 ./tv-remote.js type --text f --postcondition fullscreen
 ```
 
-Note: Netflix search shows both suggestion links and show tiles. The tiles have aria-labels but empty text content. Use `--exact --nth 1` to skip the suggestion and click the actual show tile.
+**With profile selection:**
+
+Netflix often shows a "Who's watching?" profile selection screen. Handle it like this:
+
+```bash
+# First, navigate and check if profile selection is needed
+./tv-remote.js goto --url "https://www.netflix.com"
+
+# If you see the profile selection screen, click the desired profile
+./tv-remote.js click --text "YourProfileName"
+
+# Then continue with search
+./tv-remote.js goto --url "https://www.netflix.com/search?q=motherland" && \
+./tv-remote.js click --text "Motherland" --exact --nth 1 && \
+./tv-remote.js click --selector button --text "/Play|Resume/" --postcondition "url:/watch" && \
+./tv-remote.js type --text f --postcondition fullscreen
+```
+
+**Detecting profile screen:** Use `./tv-remote.js snapshot --filter "Who"` - if it shows "Who's watching?" you need to select a profile first.
+
+**Notes:**
+- Netflix search shows both suggestion links and show tiles. The tiles have aria-labels but empty text content. Use `--exact --nth 1` to skip the suggestion and click the actual show tile.
+- If you get redirected to the profile selection screen after navigating, the URL will contain `/browse` or show the profile picker.
 
 ### Channel 4
 

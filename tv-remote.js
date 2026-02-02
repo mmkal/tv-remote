@@ -254,7 +254,7 @@ end tell`;
       }
     }
 
-    /** @type {{success: boolean, reason?: string}} */
+    /** @type {{success: boolean, reason?: string, result?: string}} */
     let result = { success: false, reason: "Not yet tried" };
     while (Date.now() - start < timeout) {
       result = await this.executeFunction(doOperate, opts, operate.toString());
@@ -265,7 +265,8 @@ end tell`;
     const detail = Object.entries({ ...opts })
       .map((e) => `${e[0]}: ${JSON.stringify(e[1])}`)
       .join(", ");
-    throw new Error(`Timed out waiting for element: ${result.reason} (${detail})`);
+    const error = new Error(`Timed out waiting for element: ${result.reason} (${detail})`);
+    throw await this.addSnapshot(error);
   }
 
   async goto(/** @type {string} */ url) {
@@ -364,6 +365,16 @@ end tell`;
       )
       .join("\n");
   }
+
+  /** Add page snapshot to error message (with deduplication) */
+  async addSnapshot(/** @type {Error} */ error) {
+    if (error.message.includes("Current page snapshot:")) {
+      return error; // Already has snapshot
+    }
+    const snapshot = await this.printSnapshot();
+    error.message += `\n\nCurrent page snapshot:\n${snapshot}`;
+    return error;
+  }
 }
 
 // ============================================================================
@@ -400,7 +411,7 @@ const conditionProcedure = t.procedure
       const precheck = await remote.waitForConditions(preconditions, { timeout: 500, startUrl });
       if (!precheck.success) {
         const failed = preconditions.filter((_, i) => !precheck.conditions?.[i]?.met);
-        throw new Error(`Precondition not met: ${failed.join(", ")}`);
+        throw await remote.addSnapshot(new Error(`Precondition not met: ${failed.join(", ")}`));
       }
     }
 
@@ -412,7 +423,7 @@ const conditionProcedure = t.procedure
       const postcheck = await remote.waitForConditions(postconditions, { timeout, startUrl });
       if (!postcheck.success) {
         const failed = postconditions.filter((_, i) => !postcheck.conditions?.[i]?.met);
-        throw new Error(`Postcondition not met: ${failed.join(", ")}`);
+        throw await remote.addSnapshot(new Error(`Postcondition not met: ${failed.join(", ")}`));
       }
       // Merge postcondition results with the procedure result
       return {
@@ -472,8 +483,55 @@ const router = t.router({
           message: "At least one of --selector or --text is required",
         }),
     )
-    .mutation(({ input }) => {
-      return remote.operateOnElement(input, (el) => el.click());
+    .mutation(({ input }) => remote.operateOnElement(input, (el) => el.click())),
+
+  // Scroll element into view
+  scroll: conditionProcedure
+    .meta({ description: "Scroll an element into view by CSS selector and/or text filter" })
+    .input(
+      z
+        .object({
+          selector: z.string().default("*").describe("CSS selector"),
+          text: z.string().optional().describe("Filter by text content or aria-label"),
+          exact: z.boolean().default(false).describe("Require exact text match"),
+          nth: z.number().optional().describe("Scroll to nth match (0-indexed) when multiple found"),
+          wait: z.number().default(5000).describe("Max time (ms) to wait for element"),
+        })
+        .refine((data) => data.selector || data.text, {
+          message: "At least one of --selector or --text is required",
+        }),
+    )
+    .mutation(async ({ input }) => {
+      const result = await remote.operateOnElement(input, (el) => {
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+        return "scrolled";
+      });
+      return { success: true, scrolled: result.result };
+    }),
+
+  // Get text from element
+  getText: t.procedure
+    .meta({ description: "Get text content from an element by CSS selector and/or text filter" })
+    .input(
+      z
+        .object({
+          selector: z.string().default("*").describe("CSS selector"),
+          text: z.string().optional().describe("Filter by text content or aria-label"),
+          exact: z.boolean().default(false).describe("Require exact text match"),
+          nth: z.number().optional().describe("Get nth match (0-indexed) when multiple found"),
+          wait: z.number().default(5000).describe("Max time (ms) to wait for element"),
+        })
+        .refine((data) => data.selector || data.text, {
+          message: "At least one of --selector or --text is required",
+        }),
+    )
+    .query(async ({ input }) => {
+      const result = await remote.operateOnElement(input, (el) => {
+        return el.getAttribute("aria-label") || el.textContent || "";
+      });
+      const text = result.result?.trim() || "";
+      console.log(text);
+      return { text };
     }),
 
   // Keyboard
