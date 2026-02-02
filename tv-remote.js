@@ -322,10 +322,10 @@ end tell`;
     return JSON.parse(stdout);
   }
 
-  /** Get accessibility snapshot */
+  /** Get accessibility snapshot (checks elementFromPoint to detect covered elements) */
   snapshot() {
     return this.executeFunction(() => {
-      /** @type {{role: string, name: string, x: number, y: number}[]} */
+      /** @type {{role: string, name: string, x: number, y: number, covered?: string}[]} */
       const els = [];
       /** @type {HTMLElement[]} */
       const queryResult = /** @type {HTMLElement[]} */ Array.from(
@@ -351,31 +351,36 @@ end tell`;
           el.getAttribute("title") ||
           (el.textContent || "").trim().substring(0, 60);
         if (!name) return;
-        els.push({
+        const centerX = rect.x + rect.width / 2;
+        const centerY = rect.y + rect.height / 2;
+        /** @type {{role: string, name: string, x: number, y: number, covered?: string}} */
+        const entry = {
           role,
           name: name.replace(/\s+/g, " ").substring(0, 80),
-          x: Math.round(rect.x + rect.width / 2),
-          y: Math.round(rect.y + rect.height / 2),
-        });
+          x: Math.round(centerX),
+          y: Math.round(centerY),
+        };
+        // Check if element is covered by another element
+        const topEl = document.elementFromPoint(centerX, centerY);
+        if (topEl && !el.contains(topEl) && el !== topEl) {
+          const tag = topEl.tagName.toLowerCase();
+          const cls = topEl.className ? "." + topEl.className.split(" ")[0] : "";
+          entry.covered = tag + cls;
+        }
+        els.push(entry);
       });
       return els;
     });
   }
 
-  async printSnapshot(/** @type {string} */ search = "") {
+  async printSnapshot() {
     const elements = await this.snapshot();
-    const searchLower = search.toLowerCase();
-    const filtered = search
-      ? elements.filter(
-          (/** @type {{name: string, role: string}} */ e) =>
-            e.name.toLowerCase().includes(searchLower) ||
-            e.role.toLowerCase().includes(searchLower),
-        )
-      : elements;
-    return filtered
+    return elements
       .map(
-        (/** @type {{role: string, name: string, x: number, y: number}} */ e) =>
-          `${e.role}: "${e.name}" [${e.x},${e.y}]`,
+        (/** @type {{role: string, name: string, x: number, y: number, covered?: string}} */ e) =>
+          e.covered
+            ? `${e.role}: "${e.name}" [${e.x},${e.y}] COVERED BY ${e.covered}`
+            : `${e.role}: "${e.name}" [${e.x},${e.y}]`,
       )
       .join("\n");
   }
@@ -385,8 +390,18 @@ end tell`;
     if (error.message.includes("Current page snapshot:")) {
       return error; // Already has snapshot
     }
-    const snapshot = await this.printSnapshot();
-    error.message += `\n\nCurrent page snapshot:\n${snapshot}`;
+    const [info, videoStatus, fullscreen, snapshot] = await Promise.all([
+      this.getChromeInfo(),
+      this.isVideoPlaying(),
+      this.isFullscreen(),
+      this.printSnapshot(),
+    ]);
+    const header = [
+      `URL: ${info.url}`,
+      `Video: ${videoStatus.playing ? "PLAYING" : videoStatus.paused ? "PAUSED" : "none"}`,
+      `Fullscreen: ${fullscreen ? "YES" : "no"}`,
+    ].join(" | ");
+    error.message += `\n\n${header}\n\nElements:\n${snapshot}`;
     return error;
   }
 }
@@ -459,10 +474,6 @@ const router = t.router({
       }),
     )
     .mutation(({ input }) => remote.goto(input.url)),
-
-  info: t.procedure
-    .meta({ description: "Get Chrome window info (URL, title, position)" })
-    .query(() => remote.getChromeInfo()),
 
   // Clicking - coordinates
   clickCoordinates: conditionProcedure
@@ -580,28 +591,49 @@ const router = t.router({
       fullscreen: await remote.isFullscreen(),
     })),
 
-  "is-playing": t.procedure
-    .meta({ description: "Check if video is currently playing" })
-    .query(() => remote.isVideoPlaying()),
-
-  "is-fullscreen": t.procedure
-    .meta({ description: "Check if browser is in fullscreen mode" })
-    .query(async () => ({ fullscreen: await remote.isFullscreen() })),
-
-  // Accessibility
-  snapshot: t.procedure
-    .meta({ description: "Show interactive elements on page (accessibility tree)" })
+  "check-playing": t.procedure
+    .meta({ description: "Check video is playing (waits up to 5s, shows snapshot if not)" })
     .input(
       z
         .object({
-          filter: z.string().optional().describe("Filter elements by text"),
+          timeout: z.number().default(5000).describe("Timeout in ms"),
         })
         .optional(),
     )
     .query(async ({ input }) => {
-      const output = await remote.printSnapshot(input?.filter || "");
-      console.log(output);
-      return { elements: (await remote.snapshot()).length };
+      const timeout = input?.timeout ?? 5000;
+      const result = await remote.waitForConditions(["playing"], { timeout });
+      if (!result.success) {
+        throw await remote.addSnapshot(new Error("Video is not playing"));
+      }
+      return { playing: true };
+    }),
+
+  // Accessibility + status combined
+  snapshot: t.procedure
+    .meta({ description: "Show page info, video status, and interactive elements" })
+    .query(async () => {
+      const [info, videoStatus, fullscreen, elements] = await Promise.all([
+        remote.getChromeInfo(),
+        remote.isVideoPlaying(),
+        remote.isFullscreen(),
+        remote.snapshot(),
+      ]);
+      const lines = [
+        `URL: ${info.url}`,
+        `Title: ${info.title}`,
+        `Video: ${videoStatus.playing ? "PLAYING" : videoStatus.paused ? "PAUSED" : "none"}`,
+        `Fullscreen: ${fullscreen ? "YES" : "no"}`,
+        ``,
+        ...elements.map(
+          (/** @type {{role: string, name: string, x: number, y: number, covered?: string}} */ e) =>
+            e.covered
+              ? `${e.role}: "${e.name}" [${e.x},${e.y}] COVERED BY ${e.covered}`
+              : `${e.role}: "${e.name}" [${e.x},${e.y}]`,
+        ),
+      ];
+      console.log(lines.join("\n"));
+      return { url: info.url, playing: videoStatus.playing, fullscreen, elements: elements.length };
     }),
 
   // OCR (legacy, less reliable)
