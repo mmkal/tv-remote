@@ -19,12 +19,20 @@ const VISION_SCRIPT = join(__dirname, "vision-detect.swift");
 
 // ============================================================================
 // Condition schemas for --precondition and --postcondition
-// Conditions: playing, paused, fullscreen, not-fullscreen, url-changed, url:<substr>, el:<selector>
 // ============================================================================
 
-const ConditionSchema = z.string().describe(
-  "playing | paused | fullscreen | not-fullscreen | url-changed | url:<substr> | el:<selector>"
-);
+const SimpleConditions = z.enum([
+  "playing",        // Video is playing
+  "paused",         // Video is paused
+  "fullscreen",     // Browser is fullscreen
+  "not-fullscreen", // Browser is not fullscreen
+  "url-changed",    // URL changed from before action
+]);
+
+// For url: and el: prefixed conditions, we use a regex pattern
+const PrefixedCondition = z.string().regex(/^(url:|el:)/, "Must start with 'url:' or 'el:'");
+
+const ConditionSchema = z.union([SimpleConditions, PrefixedCondition]);
 
 // ============================================================================
 // TVRemote - Core automation logic
@@ -57,6 +65,16 @@ end tell`;
 
   focusChrome() {
     execSync("osascript -e 'tell application \"Google Chrome\" to activate'");
+    // Wait for Chrome to actually become frontmost
+    execSync("sleep 0.3");
+    // Verify Chrome is frontmost
+    const frontmost = execSync(
+      "osascript -e 'tell application \"System Events\" to get name of first process whose frontmost is true'",
+      { encoding: "utf-8" }
+    ).trim();
+    if (frontmost !== "Google Chrome") {
+      throw new Error(`Failed to focus Chrome. Frontmost app is: ${frontmost}`);
+    }
   }
 
   /** Check fullscreen by detecting menu bar presence */
@@ -229,11 +247,60 @@ end tell`;
 const t = initTRPC.meta().create();
 const remote = new TVRemote();
 
+// Shared input schema for condition options
+const ConditionInput = {
+  precondition: z.array(ConditionSchema).optional().describe("Conditions that must be true before action (fails fast)"),
+  postcondition: z.array(ConditionSchema).optional().describe("Conditions to wait for after action"),
+  timeout: z.number().optional().default(5000).describe("Timeout for postconditions in ms"),
+};
+
+/**
+ * Middleware that handles precondition/postcondition checking
+ * Stores startUrl in context, checks preconditions before, postconditions after
+ */
+const withConditions = t.middleware(async ({ input, next, ctx }) => {
+  const opts = /** @type {{ precondition?: string[], postcondition?: string[], timeout?: number } | undefined} */ (input) || {};
+  const preconditions = opts.precondition || [];
+  const postconditions = opts.postcondition || [];
+  const timeout = opts.timeout || 5000;
+  const startUrl = remote.getChromeInfo().url;
+  
+  // Check preconditions (short timeout, fail fast)
+  if (preconditions.length > 0) {
+    const precheck = remote.waitForConditions(preconditions, { timeout: 500, startUrl });
+    if (!precheck.success) {
+      const failed = preconditions.filter((_, i) => !precheck.conditions?.[i]?.met);
+      throw new Error(`Precondition not met: ${failed.join(", ")}`);
+    }
+  }
+  
+  // Run the actual procedure with startUrl in context
+  const result = await next({ ctx: { ...ctx, startUrl } });
+  
+  // Check postconditions if the action succeeded
+  if (postconditions.length > 0 && result.ok) {
+    const postcheck = remote.waitForConditions(postconditions, { timeout, startUrl });
+    // Merge postcondition results with the procedure result
+    return {
+      ...result,
+      data: { .../** @type {object} */ (result.data), ...postcheck },
+    };
+  }
+  
+  return result;
+});
+
+// Procedure with condition support
+const conditionProcedure = t.procedure.use(withConditions);
+
 const router = t.router({
   // Navigation
-  goto: t.procedure
+  goto: conditionProcedure
     .meta({ description: "Navigate to URL" })
-    .input(z.object({ url: z.string().describe("URL to navigate to") }))
+    .input(z.object({ 
+      url: z.string().describe("URL to navigate to"),
+      ...ConditionInput,
+    }))
     .mutation(({ input }) => remote.goto(input.url)),
 
   info: t.procedure
@@ -241,85 +308,49 @@ const router = t.router({
     .query(() => remote.getChromeInfo()),
 
   // Clicking - coordinates
-  click: t.procedure
+  click: conditionProcedure
     .meta({ description: "Click at screen coordinates" })
     .input(z.object({
       x: z.number().describe("X coordinate"),
       y: z.number().describe("Y coordinate"),
       double: z.boolean().optional().describe("Double-click instead of single click"),
-      precondition: z.array(ConditionSchema).optional().describe("Conditions that must be true before clicking (fails fast)"),
-      postcondition: z.array(ConditionSchema).optional().describe("Conditions to wait for after clicking"),
-      timeout: z.number().optional().default(5000).describe("Timeout for postconditions in ms"),
+      ...ConditionInput,
     }))
     .mutation(({ input }) => {
-      const startUrl = remote.getChromeInfo().url;
-      
-      // Check preconditions (short timeout)
-      if (input.precondition?.length) {
-        const precheck = remote.waitForConditions(input.precondition, { timeout: 500, startUrl });
-        if (!precheck.success) {
-          return { ...precheck, error: "Precondition not met" };
-        }
-      }
-      
-      // Perform click
       const clickResult = input.double
         ? remote.doubleClick(input.x, input.y)
         : remote.click(input.x, input.y);
-      
-      // Check postconditions
-      if (input.postcondition?.length) {
-        const postcheck = remote.waitForConditions(input.postcondition, { timeout: input.timeout, startUrl });
-        return { ...clickResult, ...postcheck };
-      }
-      
       return { ...clickResult, success: true };
     }),
 
   // Clicking - by text/selector (js-click)
-  jsclick: t.procedure
+  jsclick: conditionProcedure
     .meta({ description: "Click element by text content or CSS selector" })
     .input(z.object({
       target: z.string().describe("Text to search for, or CSS selector if --selector is set"),
       selector: z.boolean().optional().describe("Treat target as CSS selector instead of text search"),
-      precondition: z.array(ConditionSchema).optional().describe("Conditions that must be true before clicking"),
-      postcondition: z.array(ConditionSchema).optional().describe("Conditions to wait for after clicking"),
-      timeout: z.number().optional().default(5000).describe("Timeout for postconditions in ms"),
+      ...ConditionInput,
     }))
     .mutation(({ input }) => {
-      const startUrl = remote.getChromeInfo().url;
-      
-      // Check preconditions
-      if (input.precondition?.length) {
-        const precheck = remote.waitForConditions(input.precondition, { timeout: 500, startUrl });
-        if (!precheck.success) {
-          return { ...precheck, error: "Precondition not met" };
-        }
-      }
-      
-      // Perform click
       const clickResult = remote.jsClick(input.target, { selector: input.selector });
       if (!clickResult.clicked) {
         return { ...clickResult, success: false };
       }
-      
-      // Check postconditions
-      if (input.postcondition?.length) {
-        const postcheck = remote.waitForConditions(input.postcondition, { timeout: input.timeout, startUrl });
-        return { ...clickResult, ...postcheck };
-      }
-      
       return { ...clickResult, success: true };
     }),
 
   // Keyboard
-  key: t.procedure
+  key: conditionProcedure
     .meta({ description: "Press a key (space, return, esc, f11, arrow-up, arrow-down, etc.)" })
-    .input(z.object({ key: z.string().describe("Key name") }))
+    .input(z.object({ 
+      key: z.string().describe("Key name"),
+      ...ConditionInput,
+    }))
     .mutation(({ input }) => remote.pressKey(input.key)),
 
-  fullscreen: t.procedure
+  fullscreen: conditionProcedure
     .meta({ description: "Toggle fullscreen mode (press F11)" })
+    .input(z.object({ ...ConditionInput }).optional())
     .mutation(() => remote.pressKey("f11")),
 
   // Status
