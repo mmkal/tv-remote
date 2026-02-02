@@ -101,7 +101,7 @@ end tell`;
 
   /** Execute JavaScript in Chrome */
   executeJs(/** @type {string} */ code) {
-    const escaped = code.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+    const escaped = JSON.stringify(code).slice(1, -1);
     const script = `tell application "Google Chrome"
   tell active tab of front window
     execute javascript "${escaped}"
