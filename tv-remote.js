@@ -27,12 +27,6 @@ const ValidConditions = z.enum(["playing", "paused", "fullscreen", "not-fullscre
 const PrefixedCondition = z.string().regex(/^(url:|el:)/);
 const ConditionSchema = z.union([ValidConditions, PrefixedCondition]);
 
-/** Parse comma-separated conditions string into validated array */
-function parseConditions(/** @type {string | undefined} */ str) {
-  if (!str) return [];
-  return str.split(',').map(s => s.trim()).filter(Boolean).map(s => ConditionSchema.parse(s));
-}
-
 // ============================================================================
 // TVRemote - Core automation logic
 // ============================================================================
@@ -304,13 +298,13 @@ const remote = new TVRemote();
 // Procedure with condition support - input is merged with any additional .input() calls
 const conditionProcedure = t.procedure
   .input(z.object({
-    precondition: z.string().optional().describe("Conditions that must be true before action (comma-separated)"),
-    postcondition: z.string().optional().describe("Conditions to wait for after action (comma-separated)"),
+    precondition: z.array(ConditionSchema).optional().describe("Conditions that must be true before action"),
+    postcondition: z.array(ConditionSchema).optional().describe("Conditions to wait for after action"),
     timeout: z.number().default(5000).describe("Timeout for postconditions in ms"),
   }))
   .use(async ({ input, next, ctx }) => {
-    const preconditions = parseConditions(input.precondition);
-    const postconditions = parseConditions(input.postcondition);
+    const preconditions = input.precondition || [];
+    const postconditions = input.postcondition || [];
     const timeout = input.timeout;
     const startUrl = remote.getChromeInfo().url;
     
