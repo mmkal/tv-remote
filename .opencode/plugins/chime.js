@@ -7,8 +7,8 @@ export const ChimePlugin = async ({ $ }) => {
     event: async ({ event }) => {
       if (event.type === "session.idle") {
         // Play the Glass sound - a pleasant chime
-        await $`afplay /System/Library/Sounds/Glass.aiff`
+        await $`afplay /System/Library/Sounds/Glass.aiff`;
       }
     },
-  }
-}
+  };
+};

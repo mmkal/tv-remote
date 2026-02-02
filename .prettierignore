@@ -1,0 +1,14 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build outputs
+dist/
+build/
+output/
+
+# Git
+.git/
+
+# Lock files
+pnpm-lock.yaml

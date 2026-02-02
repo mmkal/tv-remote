@@ -1,173 +1,231 @@
-<!DOCTYPE html>
+<!doctype html>
 <html>
-<head>
-  <title>TV Remote Calibration</title>
-  <style>
-    * { margin: 0; padding: 0; box-sizing: border-box; }
-    body {
-      font-family: -apple-system, BlinkMacSystemFont, sans-serif;
-      background: #1a1a2e;
-      color: white;
-      min-height: 100vh;
-    }
-    .header {
-      background: #16213e;
-      padding: 20px;
-      text-align: center;
-      border-bottom: 2px solid #0f3460;
-    }
-    .header h1 { font-size: 24px; margin-bottom: 5px; }
-    .header p { color: #888; font-size: 14px; }
-    
-    .grid {
-      display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      gap: 20px;
-      padding: 20px;
-    }
-    .target {
-      background: #0f3460;
-      border: 2px solid #e94560;
-      border-radius: 8px;
-      padding: 30px 20px;
-      text-align: center;
-      cursor: pointer;
-      transition: all 0.2s;
-    }
-    .target:hover {
-      background: #e94560;
-      transform: scale(1.05);
-    }
-    .target.clicked {
-      background: #4ecca3;
-      border-color: #4ecca3;
-    }
-    .target .label {
-      font-size: 18px;
-      font-weight: bold;
-      margin-bottom: 5px;
-    }
-    .target .coords {
-      font-size: 12px;
-      color: #aaa;
-      font-family: monospace;
-    }
-    
-    .corners {
-      position: fixed;
-      font-size: 14px;
-      font-weight: bold;
-      padding: 10px;
-      background: #e94560;
-      color: white;
-    }
-    .corner-tl { top: 0; left: 0; }
-    .corner-tr { top: 0; right: 0; }
-    .corner-bl { bottom: 0; left: 0; }
-    .corner-br { bottom: 0; right: 0; }
-    
-    .status {
-      position: fixed;
-      bottom: 50px;
-      left: 50%;
-      transform: translateX(-50%);
-      background: #16213e;
-      padding: 15px 30px;
-      border-radius: 8px;
-      border: 1px solid #0f3460;
-      font-family: monospace;
-    }
-    .click-log {
-      max-height: 150px;
-      overflow-y: auto;
-      margin-top: 20px;
-      padding: 10px;
-      background: #0a0a15;
-      border-radius: 4px;
-      font-family: monospace;
-      font-size: 12px;
-    }
-    .click-log div {
-      padding: 2px 0;
-      border-bottom: 1px solid #222;
-    }
-  </style>
-</head>
-<body>
-  <div class="corners corner-tl">TOP-LEFT</div>
-  <div class="corners corner-tr">TOP-RIGHT</div>
-  <div class="corners corner-bl">BOTTOM-LEFT</div>
-  <div class="corners corner-br">BOTTOM-RIGHT</div>
-  
-  <div class="header">
-    <h1>TV Remote Calibration</h1>
-    <p>Click targets to test vision detection accuracy</p>
-  </div>
-  
-  <div class="grid">
-    <div class="target" data-name="Button A"><div class="label">Button A</div><div class="coords"></div></div>
-    <div class="target" data-name="Button B"><div class="label">Button B</div><div class="coords"></div></div>
-    <div class="target" data-name="Button C"><div class="label">Button C</div><div class="coords"></div></div>
-    <div class="target" data-name="Button D"><div class="label">Button D</div><div class="coords"></div></div>
-    <div class="target" data-name="Play"><div class="label">Play</div><div class="coords"></div></div>
-    <div class="target" data-name="Pause"><div class="label">Pause</div><div class="coords"></div></div>
-    <div class="target" data-name="Stop"><div class="label">Stop</div><div class="coords"></div></div>
-    <div class="target" data-name="Skip"><div class="label">Skip</div><div class="coords"></div></div>
-    <div class="target" data-name="Volume Up"><div class="label">Volume Up</div><div class="coords"></div></div>
-    <div class="target" data-name="Volume Down"><div class="label">Volume Down</div><div class="coords"></div></div>
-    <div class="target" data-name="Mute"><div class="label">Mute</div><div class="coords"></div></div>
-    <div class="target" data-name="Settings"><div class="label">Settings</div><div class="coords"></div></div>
-  </div>
-  
-  <div class="status">
-    <div>Window: <span id="window-size"></span></div>
-    <div>Last click: <span id="last-click">none</span></div>
-    <div class="click-log" id="click-log"></div>
-  </div>
-  
-  <script>
-    // Update window size
-    function updateSize() {
-      document.getElementById('window-size').textContent = 
-        `${window.innerWidth} x ${window.innerHeight} (screen: ${screen.width} x ${screen.height})`;
-    }
-    updateSize();
-    window.addEventListener('resize', updateSize);
-    
-    // Update target coordinates
-    function updateCoords() {
-      document.querySelectorAll('.target').forEach(el => {
-        const rect = el.getBoundingClientRect();
-        const centerX = Math.round(rect.left + rect.width / 2);
-        const centerY = Math.round(rect.top + rect.height / 2);
-        el.querySelector('.coords').textContent = `${centerX}, ${centerY}`;
+  <head>
+    <title>TV Remote Calibration</title>
+    <style>
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+      body {
+        font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+        background: #1a1a2e;
+        color: white;
+        min-height: 100vh;
+      }
+      .header {
+        background: #16213e;
+        padding: 20px;
+        text-align: center;
+        border-bottom: 2px solid #0f3460;
+      }
+      .header h1 {
+        font-size: 24px;
+        margin-bottom: 5px;
+      }
+      .header p {
+        color: #888;
+        font-size: 14px;
+      }
+
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 20px;
+        padding: 20px;
+      }
+      .target {
+        background: #0f3460;
+        border: 2px solid #e94560;
+        border-radius: 8px;
+        padding: 30px 20px;
+        text-align: center;
+        cursor: pointer;
+        transition: all 0.2s;
+      }
+      .target:hover {
+        background: #e94560;
+        transform: scale(1.05);
+      }
+      .target.clicked {
+        background: #4ecca3;
+        border-color: #4ecca3;
+      }
+      .target .label {
+        font-size: 18px;
+        font-weight: bold;
+        margin-bottom: 5px;
+      }
+      .target .coords {
+        font-size: 12px;
+        color: #aaa;
+        font-family: monospace;
+      }
+
+      .corners {
+        position: fixed;
+        font-size: 14px;
+        font-weight: bold;
+        padding: 10px;
+        background: #e94560;
+        color: white;
+      }
+      .corner-tl {
+        top: 0;
+        left: 0;
+      }
+      .corner-tr {
+        top: 0;
+        right: 0;
+      }
+      .corner-bl {
+        bottom: 0;
+        left: 0;
+      }
+      .corner-br {
+        bottom: 0;
+        right: 0;
+      }
+
+      .status {
+        position: fixed;
+        bottom: 50px;
+        left: 50%;
+        transform: translateX(-50%);
+        background: #16213e;
+        padding: 15px 30px;
+        border-radius: 8px;
+        border: 1px solid #0f3460;
+        font-family: monospace;
+      }
+      .click-log {
+        max-height: 150px;
+        overflow-y: auto;
+        margin-top: 20px;
+        padding: 10px;
+        background: #0a0a15;
+        border-radius: 4px;
+        font-family: monospace;
+        font-size: 12px;
+      }
+      .click-log div {
+        padding: 2px 0;
+        border-bottom: 1px solid #222;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="corners corner-tl">TOP-LEFT</div>
+    <div class="corners corner-tr">TOP-RIGHT</div>
+    <div class="corners corner-bl">BOTTOM-LEFT</div>
+    <div class="corners corner-br">BOTTOM-RIGHT</div>
+
+    <div class="header">
+      <h1>TV Remote Calibration</h1>
+      <p>Click targets to test vision detection accuracy</p>
+    </div>
+
+    <div class="grid">
+      <div class="target" data-name="Button A">
+        <div class="label">Button A</div>
+        <div class="coords"></div>
+      </div>
+      <div class="target" data-name="Button B">
+        <div class="label">Button B</div>
+        <div class="coords"></div>
+      </div>
+      <div class="target" data-name="Button C">
+        <div class="label">Button C</div>
+        <div class="coords"></div>
+      </div>
+      <div class="target" data-name="Button D">
+        <div class="label">Button D</div>
+        <div class="coords"></div>
+      </div>
+      <div class="target" data-name="Play">
+        <div class="label">Play</div>
+        <div class="coords"></div>
+      </div>
+      <div class="target" data-name="Pause">
+        <div class="label">Pause</div>
+        <div class="coords"></div>
+      </div>
+      <div class="target" data-name="Stop">
+        <div class="label">Stop</div>
+        <div class="coords"></div>
+      </div>
+      <div class="target" data-name="Skip">
+        <div class="label">Skip</div>
+        <div class="coords"></div>
+      </div>
+      <div class="target" data-name="Volume Up">
+        <div class="label">Volume Up</div>
+        <div class="coords"></div>
+      </div>
+      <div class="target" data-name="Volume Down">
+        <div class="label">Volume Down</div>
+        <div class="coords"></div>
+      </div>
+      <div class="target" data-name="Mute">
+        <div class="label">Mute</div>
+        <div class="coords"></div>
+      </div>
+      <div class="target" data-name="Settings">
+        <div class="label">Settings</div>
+        <div class="coords"></div>
+      </div>
+    </div>
+
+    <div class="status">
+      <div>Window: <span id="window-size"></span></div>
+      <div>Last click: <span id="last-click">none</span></div>
+      <div class="click-log" id="click-log"></div>
+    </div>
+
+    <script>
+      // Update window size
+      function updateSize() {
+        document.getElementById("window-size").textContent =
+          `${window.innerWidth} x ${window.innerHeight} (screen: ${screen.width} x ${screen.height})`;
+      }
+      updateSize();
+      window.addEventListener("resize", updateSize);
+
+      // Update target coordinates
+      function updateCoords() {
+        document.querySelectorAll(".target").forEach((el) => {
+          const rect = el.getBoundingClientRect();
+          const centerX = Math.round(rect.left + rect.width / 2);
+          const centerY = Math.round(rect.top + rect.height / 2);
+          el.querySelector(".coords").textContent = `${centerX}, ${centerY}`;
+        });
+      }
+      updateCoords();
+      window.addEventListener("resize", updateCoords);
+
+      // Handle clicks
+      document.querySelectorAll(".target").forEach((el) => {
+        el.addEventListener("click", (e) => {
+          const name = el.dataset.name;
+          const rect = el.getBoundingClientRect();
+          const clickX = Math.round(e.clientX);
+          const clickY = Math.round(e.clientY);
+          const centerX = Math.round(rect.left + rect.width / 2);
+          const centerY = Math.round(rect.top + rect.height / 2);
+
+          el.classList.add("clicked");
+          setTimeout(() => el.classList.remove("clicked"), 500);
+
+          const info = `${name} clicked at ${clickX},${clickY} (center: ${centerX},${centerY})`;
+          document.getElementById("last-click").textContent = info;
+
+          const log = document.getElementById("click-log");
+          const entry = document.createElement("div");
+          entry.textContent = `${new Date().toLocaleTimeString()}: ${info}`;
+          log.insertBefore(entry, log.firstChild);
+        });
       });
-    }
-    updateCoords();
-    window.addEventListener('resize', updateCoords);
-    
-    // Handle clicks
-    document.querySelectorAll('.target').forEach(el => {
-      el.addEventListener('click', (e) => {
-        const name = el.dataset.name;
-        const rect = el.getBoundingClientRect();
-        const clickX = Math.round(e.clientX);
-        const clickY = Math.round(e.clientY);
-        const centerX = Math.round(rect.left + rect.width / 2);
-        const centerY = Math.round(rect.top + rect.height / 2);
-        
-        el.classList.add('clicked');
-        setTimeout(() => el.classList.remove('clicked'), 500);
-        
-        const info = `${name} clicked at ${clickX},${clickY} (center: ${centerX},${centerY})`;
-        document.getElementById('last-click').textContent = info;
-        
-        const log = document.getElementById('click-log');
-        const entry = document.createElement('div');
-        entry.textContent = `${new Date().toLocaleTimeString()}: ${info}`;
-        log.insertBefore(entry, log.firstChild);
-      });
-    });
-  </script>
-</body>
+    </script>
+  </body>
 </html>

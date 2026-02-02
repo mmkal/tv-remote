@@ -23,7 +23,13 @@ const VISION_SCRIPT = join(__dirname, "vision-detect.swift");
 // ============================================================================
 
 // Conditions: playing, paused, fullscreen, not-fullscreen, url-changed, url:xxx, el:xxx
-const ValidConditions = z.enum(["playing", "paused", "fullscreen", "not-fullscreen", "url-changed"]);
+const ValidConditions = z.enum([
+  "playing",
+  "paused",
+  "fullscreen",
+  "not-fullscreen",
+  "url-changed",
+]);
 const PrefixedCondition = z.string().regex(/^(url:|el:)/);
 const ConditionSchema = z.union([ValidConditions, PrefixedCondition]);
 
@@ -51,7 +57,9 @@ end tell`;
       unlinkSync(tmpFile);
       return JSON.parse(result.trim());
     } catch (err) {
-      try { unlinkSync(tmpFile); } catch {}
+      try {
+        unlinkSync(tmpFile);
+      } catch {}
       throw new Error(`Chrome not accessible: ${/** @type {Error} */ (err).message}`);
     }
   }
@@ -63,7 +71,7 @@ end tell`;
     // Verify Chrome is frontmost
     const frontmost = execSync(
       "osascript -e 'tell application \"System Events\" to get name of first process whose frontmost is true'",
-      { encoding: "utf-8" }
+      { encoding: "utf-8" },
     ).trim();
     if (frontmost !== "Google Chrome") {
       throw new Error(`Failed to focus Chrome. Frontmost app is: ${frontmost}`);
@@ -74,7 +82,9 @@ end tell`;
   isFullscreen() {
     try {
       const result = this.detectText();
-      const menuBarItems = (result.elements || []).filter((/** @type {{y: number}} */ e) => e.y < 50);
+      const menuBarItems = (result.elements || []).filter(
+        (/** @type {{y: number}} */ e) => e.y < 50,
+      );
       return menuBarItems.length === 0;
     } catch {
       return false;
@@ -85,26 +95,24 @@ end tell`;
   isVideoPlaying() {
     // const code = `(function(){var v=document.querySelector('video');if(!v)return JSON.stringify({playing:false});return JSON.stringify({playing:!v.paused&&!v.ended&&v.readyState>2,paused:v.paused})})()`;
     return this.executeFunction(function () {
-      var v=document.querySelector('video');
-      if(!v)return { playing:false }
-      return { playing :!v.paused && !v.ended && v.readyState > 2, paused: v.paused }
+      var v = document.querySelector("video");
+      if (!v) return { playing: false };
+      return { playing: !v.paused && !v.ended && v.readyState > 2, paused: v.paused };
     });
   }
 
-
   /** @type {<F extends (...args: any) => any>(fn: F, ...args: NoInfer<Parameters<F>>) => NoInfer<ReturnType<F>>} */
   executeFunction = (fn, ...args) => {
-    const code = `JSON.stringify((${fn.toString()})(${args.map(a => JSON.stringify(a)).join(',')}))`;
+    const code = `JSON.stringify((${fn.toString()})(${args.map((a) => JSON.stringify(a)).join(",")}))`;
     const string = this.executeJs(code);
     return JSON.parse(string || "null");
-  }
+  };
 
   /** Execute JavaScript in Chrome */
   executeJs(/** @type {string} */ code) {
-    const escaped = JSON.stringify(code).slice(1, -1);
     const script = `tell application "Google Chrome"
   tell active tab of front window
-    execute javascript "${escaped}"
+    execute javascript ${JSON.stringify(code)}
   end tell
 end tell`;
     const tmpFile = join(tmpdir(), `tv-remote-js-${Date.now()}.scpt`);
@@ -114,7 +122,9 @@ end tell`;
       unlinkSync(tmpFile);
       return result.trim();
     } catch {
-      try { unlinkSync(tmpFile); } catch {}
+      try {
+        unlinkSync(tmpFile);
+      } catch {}
       return null;
     }
   }
@@ -151,13 +161,13 @@ end tell`;
     if (conditions.length === 0) return { success: true };
     const start = Date.now();
     while (Date.now() - start < opts.timeout) {
-      const results = conditions.map(c => ({ condition: c, met: this.checkCondition(c, opts) }));
-      if (results.every(r => r.met)) {
+      const results = conditions.map((c) => ({ condition: c, met: this.checkCondition(c, opts) }));
+      if (results.every((r) => r.met)) {
         return { success: true, elapsed: Date.now() - start, conditions: results };
       }
       execSync("sleep 0.2");
     }
-    const results = conditions.map(c => ({ condition: c, met: this.checkCondition(c, opts) }));
+    const results = conditions.map((c) => ({ condition: c, met: this.checkCondition(c, opts) }));
     return { success: false, timeout: opts.timeout, conditions: results };
   }
 
@@ -170,7 +180,7 @@ end tell`;
     const timeout = opts.timeout ?? 5000;
     const start = Date.now();
     // Check if text is a regex pattern (starts and ends with /)
-    const isRegex = Boolean(opts.text?.startsWith('/') && opts.text?.endsWith('/'));
+    const isRegex = Boolean(opts.text?.startsWith("/") && opts.text?.endsWith("/"));
     const textPattern = isRegex ? opts.text?.slice(1, -1) : opts.text;
 
     /**
@@ -179,32 +189,42 @@ end tell`;
      */
     function doclick(opts) {
       try {
-        let els = Array.from(document.querySelectorAll(opts.selector)).filter(function(e) {
+        let els = Array.from(document.querySelectorAll(opts.selector)).filter(function (e) {
           return "offsetParent" in e && e.offsetParent !== null;
         });
         if (opts.text) {
           const searchText = opts.text.toLowerCase();
-          els = els.filter(e => {
-            const text = (e.getAttribute('aria-label') || e.textContent || '').trim();
+          els = els.filter((e) => {
+            const text = (e.getAttribute("aria-label") || e.textContent || "").trim();
             if (opts.exact) return text === opts.text;
             if (opts.text?.startsWith("/") && opts.text.endsWith("/")) {
-              return new RegExp(opts.text.slice(1, -1), 'i').test(text);
+              return new RegExp(opts.text.slice(1, -1), "i").test(text);
             }
             const lower = text.toLowerCase();
             return lower.includes(searchText);
-          })
+          });
         }
-        if (els.length === 0) return JSON.stringify({ success: false, reason: "No elements found" });
+        if (els.length === 0)
+          return JSON.stringify({ success: false, reason: "No elements found" });
         if (typeof opts.nth === "number") {
           if (opts.nth < 0 || opts.nth >= els.length) {
-            return JSON.stringify({ success: false, reason: "Index out of range: " + opts.nth + ". Length: " + els.length + "." });
+            return JSON.stringify({
+              success: false,
+              reason: "Index out of range: " + opts.nth + ". Length: " + els.length + ".",
+            });
           }
           els = [els[opts.nth]];
         }
         if (els.length > 1) {
           return JSON.stringify({
             success: false,
-            reason: "Multiple elements found:\n" + els.map(e => (e.getAttribute('aria-label') || e.textContent || '').substring(0, 40).trim()).join('\n'),
+            reason:
+              "Multiple elements found:\n" +
+              els
+                .map((e) =>
+                  (e.getAttribute("aria-label") || e.textContent || "").substring(0, 40).trim(),
+                )
+                .join("\n"),
           });
         }
         const el = /** @type {HTMLElement} */ (els[0]);
@@ -215,9 +235,12 @@ end tell`;
         const topEl = document.elementFromPoint(centerX, centerY);
         if (topEl && !el.contains(topEl) && el !== topEl) {
           const coveringInfo = topEl.outerHTML.split(">")[0].trim() + " />";
-          return JSON.stringify({ success: false, reason: "Element is covered by: " + coveringInfo });
+          return JSON.stringify({
+            success: false,
+            reason: "Element is covered by: " + coveringInfo,
+          });
         }
-        
+
         el.click();
         return JSON.stringify({ success: true });
       } catch (err) {
@@ -230,12 +253,16 @@ end tell`;
     while (Date.now() - start < timeout) {
       const code = `(${doclick.toString()})(${JSON.stringify(opts)})`;
       const jsResult = this.executeJs(code);
-      result = JSON.parse(jsResult || JSON.stringify({success: false, reason: "Failed to execute JavaScript"}));
+      result = JSON.parse(
+        jsResult || JSON.stringify({ success: false, reason: "Failed to execute JavaScript" }),
+      );
       if (result?.success) return result;
       execSync("sleep 0.25");
     }
 
-    const detail = Object.entries({...opts}).map(e => `${e[0]}: ${JSON.stringify(e[1])}`).join(', ');
+    const detail = Object.entries({ ...opts })
+      .map((e) => `${e[0]}: ${JSON.stringify(e[1])}`)
+      .join(", ");
     throw new Error(`Timed out waiting for element: ${result.reason} (${detail})`);
   }
 
@@ -294,12 +321,18 @@ end tell`;
     const elements = this.snapshot();
     const searchLower = search.toLowerCase();
     const filtered = search
-      ? elements.filter((/** @type {{name: string, role: string}} */ e) =>
-          e.name.toLowerCase().includes(searchLower) || e.role.toLowerCase().includes(searchLower))
+      ? elements.filter(
+          (/** @type {{name: string, role: string}} */ e) =>
+            e.name.toLowerCase().includes(searchLower) ||
+            e.role.toLowerCase().includes(searchLower),
+        )
       : elements;
-    return filtered.map((/** @type {{role: string, name: string, x: number, y: number}} */ e) =>
-      `${e.role}: "${e.name}" [${e.x},${e.y}]`
-    ).join("\n");
+    return filtered
+      .map(
+        (/** @type {{role: string, name: string, x: number, y: number}} */ e) =>
+          `${e.role}: "${e.name}" [${e.x},${e.y}]`,
+      )
+      .join("\n");
   }
 }
 
@@ -313,17 +346,25 @@ const remote = new TVRemote();
 
 // Procedure with condition support - input is merged with any additional .input() calls
 const conditionProcedure = t.procedure
-  .input(z.object({
-    precondition: z.array(ConditionSchema).optional().describe("Conditions that must be true before action"),
-    postcondition: z.array(ConditionSchema).optional().describe("Conditions to wait for after action"),
-    timeout: z.number().default(5000).describe("Timeout for postconditions in ms"),
-  }))
+  .input(
+    z.object({
+      precondition: z
+        .array(ConditionSchema)
+        .optional()
+        .describe("Conditions that must be true before action"),
+      postcondition: z
+        .array(ConditionSchema)
+        .optional()
+        .describe("Conditions to wait for after action"),
+      timeout: z.number().default(5000).describe("Timeout for postconditions in ms"),
+    }),
+  )
   .use(async ({ input, next, ctx }) => {
     const preconditions = input.precondition || [];
     const postconditions = input.postcondition || [];
     const timeout = input.timeout;
     const startUrl = remote.getChromeInfo().url;
-    
+
     // Check preconditions (short timeout, fail fast)
     if (preconditions.length > 0) {
       const precheck = remote.waitForConditions(preconditions, { timeout: 500, startUrl });
@@ -332,10 +373,10 @@ const conditionProcedure = t.procedure
         throw new Error(`Precondition not met: ${failed.join(", ")}`);
       }
     }
-    
+
     // Run the actual procedure with startUrl in context
     const result = await next({ ctx: { ...ctx, startUrl } });
-    
+
     // Check postconditions if the action succeeded
     if (postconditions.length > 0 && result.ok) {
       const postcheck = remote.waitForConditions(postconditions, { timeout, startUrl });
@@ -349,7 +390,7 @@ const conditionProcedure = t.procedure
         data: { .../** @type {{}} */ (result.data), ...postcheck },
       };
     }
-    
+
     return result;
   });
 
@@ -357,9 +398,11 @@ const router = t.router({
   // Navigation
   goto: conditionProcedure
     .meta({ description: "Navigate to URL" })
-    .input(z.object({ 
-      url: z.string().describe("URL to navigate to"),
-    }))
+    .input(
+      z.object({
+        url: z.string().describe("URL to navigate to"),
+      }),
+    )
     .mutation(({ input }) => remote.goto(input.url)),
 
   info: t.procedure
@@ -369,11 +412,13 @@ const router = t.router({
   // Clicking - coordinates
   clickCoordinates: conditionProcedure
     .meta({ description: "Click at screen coordinates" })
-    .input(z.object({
-      x: z.number().describe("X coordinate"),
-      y: z.number().describe("Y coordinate"),
-      double: z.boolean().optional().describe("Double-click instead of single click"),
-    }))
+    .input(
+      z.object({
+        x: z.number().describe("X coordinate"),
+        y: z.number().describe("Y coordinate"),
+        double: z.boolean().optional().describe("Double-click instead of single click"),
+      }),
+    )
     .mutation(({ input }) => {
       const clickResult = input.double
         ? remote.doubleClick(input.x, input.y)
@@ -384,25 +429,37 @@ const router = t.router({
   // Clicking - by text/selector
   click: conditionProcedure
     .meta({ description: "Click element by CSS selector and/or text filter" })
-    .input(z.object({
-      selector: z.string().default("a,button,[role=button]").describe("CSS selector"),
-      text: z.string().optional().describe("Filter by text content or aria-label"),
-      exact: z.boolean().default(false).describe("Require exact text match"),
-      nth: z.number().optional().describe("Click nth match (0-indexed) when multiple found"),
-      wait: z.number().default(5000).describe("Max time (ms) to wait for element"),
-    }).refine(data => data.selector || data.text, {
-      message: "At least one of --selector or --text is required",
-    }))
+    .input(
+      z
+        .object({
+          selector: z.string().default("a,button,[role=button]").describe("CSS selector"),
+          text: z.string().optional().describe("Filter by text content or aria-label"),
+          exact: z.boolean().default(false).describe("Require exact text match"),
+          nth: z.number().optional().describe("Click nth match (0-indexed) when multiple found"),
+          wait: z.number().default(5000).describe("Max time (ms) to wait for element"),
+        })
+        .refine((data) => data.selector || data.text, {
+          message: "At least one of --selector or --text is required",
+        }),
+    )
     .mutation(({ input }) => {
-      return remote.jsClick({ selector: input.selector, text: input.text, exact: input.exact, nth: input.nth, timeout: input.wait });
+      return remote.jsClick({
+        selector: input.selector,
+        text: input.text,
+        exact: input.exact,
+        nth: input.nth,
+        timeout: input.wait,
+      });
     }),
 
   // Keyboard
   key: conditionProcedure
     .meta({ description: "Press a key (space, return, esc, f11, arrow-up, arrow-down, etc.)" })
-    .input(z.object({ 
-      key: z.string().describe("Key name"),
-    }))
+    .input(
+      z.object({
+        key: z.string().describe("Key name"),
+      }),
+    )
     .mutation(({ input }) => remote.pressKey(input.key)),
 
   fullscreen: conditionProcedure
@@ -411,9 +468,11 @@ const router = t.router({
 
   type: conditionProcedure
     .meta({ description: "Type text (for keyboard shortcuts like 'f' for fullscreen)" })
-    .input(z.object({
-      text: z.string().describe("Text to type"),
-    }))
+    .input(
+      z.object({
+        text: z.string().describe("Text to type"),
+      }),
+    )
     .mutation(({ input }) => remote.typeText(input.text)),
 
   // Status
@@ -436,9 +495,13 @@ const router = t.router({
   // Accessibility
   snapshot: t.procedure
     .meta({ description: "Show interactive elements on page (accessibility tree)" })
-    .input(z.object({
-      filter: z.string().optional().describe("Filter elements by text"),
-    }).optional())
+    .input(
+      z
+        .object({
+          filter: z.string().optional().describe("Filter elements by text"),
+        })
+        .optional(),
+    )
     .query(({ input }) => {
       const output = remote.printSnapshot(input?.filter || "");
       console.log(output);

@@ -24,6 +24,9 @@ importers:
       '@types/node':
         specifier: ^25.2.0
         version: 25.2.0
+      prettier:
+        specifier: ^3.7.3
+        version: 3.8.1
       typescript:
         specifier: ^5.9.3
         version: 5.9.3
@@ -49,6 +52,11 @@ packages:
     peerDependenciesMeta:
       babel-plugin-macros:
         optional: true
+
+  prettier@3.8.1:
+    resolution: {integrity: sha512-UOnG6LftzbdaHZcKoPFtOcCKztrQ57WkHDeRD9t/PTQtmT0NHSeWWepj6pS0z/N7+08BHFDQVUrfmfMRcZwbMg==}
+    engines: {node: '>=14'}
+    hasBin: true
 
   trpc-cli@0.12.2:
     resolution: {integrity: sha512-kGNCiyOimGlfcZFImbWzFF2Nn3TMnenwUdyuckiN5SEaceJbIac7+Iau3WsVHjQpoNgugFruZMDOKf8GNQNtJw==}
@@ -99,6 +107,8 @@ snapshots:
   commander@14.0.3: {}
 
   dedent@1.7.1: {}
+
+  prettier@3.8.1: {}
 
   trpc-cli@0.12.2(@trpc/server@11.9.0(typescript@5.9.3))(zod@4.3.6):
     dependencies:

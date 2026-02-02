@@ -101,8 +101,9 @@ Both `click` and `click-coordinates` support conditions:
 - `--postcondition` - Wait for this AFTER clicking (default 5s timeout)
 
 Available conditions:
+
 - `playing` - Video is playing
-- `paused` - Video is paused  
+- `paused` - Video is paused
 - `fullscreen` - Browser is fullscreen
 - `not-fullscreen` - Browser is not fullscreen
 - `url-changed` - URL changed from before action
@@ -151,6 +152,7 @@ Note: Channel 4 has an overlay that covers the video player controls. The fullsc
 **Use `snapshot` to find elements, then `click` to click them.**
 
 Example workflow:
+
 ```bash
 # 1. Navigate to the page
 ./tv-remote.js goto --url "https://www.bbc.co.uk/iplayer/search?q=industry"
@@ -172,6 +174,7 @@ Example workflow:
 ### When click Finds Multiple Elements
 
 If multiple elements match, click will error with a list of matches. Options:
+
 1. Use `--exact` for exact text match
 2. Use `--nth N` to pick which match (0-indexed)
 3. Narrow with `--selector` (e.g., `--selector button`)
@@ -180,6 +183,7 @@ If multiple elements match, click will error with a list of matches. Options:
 ### Fullscreen Video
 
 Double-click the center of the video player:
+
 - **Netflix**: `./tv-remote.js click-coordinates --x 517 --y 500 --double`
 - **BBC iPlayer**: `./tv-remote.js click-coordinates --x 517 --y 400 --double`
 - **Channel 4**: `./tv-remote.js click-coordinates --x 517 --y 350 --double`
