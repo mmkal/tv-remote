@@ -375,7 +375,7 @@ end tell`;
   /** Get accessibility snapshot (checks elementFromPoint to detect covered elements) */
   snapshot() {
     return this.executeFunction(() => {
-      /** @type {{role: string, name: string, x: number, y: number, covered?: string}[]} */
+      /** @type {{role: string, name: string, x: number, y: number, covered?: string, href?: string}[]} */
       const els = [];
       /** @type {HTMLElement[]} */
       const queryResult = /** @type {HTMLElement[]} */ Array.from(
@@ -403,13 +403,20 @@ end tell`;
         if (!name) return;
         const centerX = rect.x + rect.width / 2;
         const centerY = rect.y + rect.height / 2;
-        /** @type {{role: string, name: string, x: number, y: number, covered?: string}} */
+        /** @type {{role: string, name: string, x: number, y: number, covered?: string, href?: string}} */
         const entry = {
           role,
           name: name.replace(/\s+/g, " ").substring(0, 80),
           x: Math.round(centerX),
           y: Math.round(centerY),
         };
+        // Include href for links (useful for navigating directly)
+        if (el.tagName === "A") {
+          const href = /** @type {HTMLAnchorElement} */ (el).href;
+          if (href && !href.startsWith("javascript:")) {
+            entry.href = href;
+          }
+        }
         // Check if element is covered by another element
         const topEl = document.elementFromPoint(centerX, centerY);
         if (topEl && !el.contains(topEl) && el !== topEl) {
@@ -429,10 +436,14 @@ end tell`;
     const elements = await this.snapshot();
     return elements
       .map(
-        (/** @type {{role: string, name: string, x: number, y: number, covered?: string}} */ e) =>
-          e.covered
-            ? `${e.role}: "${e.name}" [${e.x},${e.y}] COVERED BY ${e.covered}`
-            : `${e.role}: "${e.name}" [${e.x},${e.y}]`,
+        (
+          /** @type {{role: string, name: string, x: number, y: number, covered?: string, href?: string}} */ e,
+        ) => {
+          let line = `${e.role}: "${e.name}" [${e.x},${e.y}]`;
+          if (e.href) line += ` -> ${e.href}`;
+          if (e.covered) line += ` COVERED BY ${e.covered}`;
+          return line;
+        },
       )
       .join("\n");
   }
@@ -852,11 +863,13 @@ const router = t.router({
         ``,
         ...elements.map(
           (
-            /** @type {{role: string, name: string, x: number, y: number, covered?: string}} */ e,
-          ) =>
-            e.covered
-              ? `${e.role}: "${e.name}" [${e.x},${e.y}] COVERED BY ${e.covered}`
-              : `${e.role}: "${e.name}" [${e.x},${e.y}]`,
+            /** @type {{role: string, name: string, x: number, y: number, covered?: string, href?: string}} */ e,
+          ) => {
+            let line = `${e.role}: "${e.name}" [${e.x},${e.y}]`;
+            if (e.href) line += ` -> ${e.href}`;
+            if (e.covered) line += ` COVERED BY ${e.covered}`;
+            return line;
+          },
         ),
       ];
       console.log(lines.join("\n"));
