@@ -88,6 +88,35 @@ Run `./tv-remote.js --help` for full list. Key commands:
 ./tv-remote.js calibrate
 ```
 
+## Direct cliclick Commands (Low-level mouse/keyboard control)
+
+The `cliclick` command-line tool can be used directly for precise mouse and keyboard control:
+
+```bash
+# Play/Pause - click video center
+cliclick c:864,500
+
+# Volume control (macOS media keys)
+cliclick kp:volume-up          # Volume up
+cliclick kp:volume-down        # Volume down
+cliclick kp:mute               # Mute
+
+# Navigation
+cliclick c:x,y                 # Click at coordinates
+cliclick dc:x,y                # Double-click at coordinates
+cliclick m:x,y                 # Move mouse to coordinates
+
+# Keyboard keys
+cliclick kp:space              # Space key (play/pause)
+cliclick kp:play-pause         # Play/Pause media key
+cliclick kp:arrow-right        # Skip forward
+cliclick kp:arrow-left         # Skip backward
+cliclick kp:esc                # Escape key
+cliclick t:text                # Type text
+```
+
+Useful for play/pause when the video is already playing, or when you need to adjust system volume directly.
+
 ## Click Command Options
 
 The `click` command is the primary way to interact with elements:
@@ -133,6 +162,17 @@ A basic flow might look like:
 ```
 
 **Detecting profile screen:** Use `./tv-remote.js snapshot` - if it shows something like "Who's watching?" you need to select a profile first.
+
+**Play/Pause in Fullscreen:**
+
+When Netflix is in fullscreen mode, the playback controls are hidden. To play/pause:
+
+```bash
+# Move mouse to bottom to reveal controls, then click pause/play button
+cliclick m:2592,1000 && cliclick c:1800,1040
+```
+
+The pause button is at the bottom left of the screen (around x:1800, y:1040 on a 1920x1080 display). Moving the mouse to the bottom edge first triggers the controls to appear.
 
 **Notes:**
 
@@ -217,6 +257,7 @@ Double-click the center of the video player:
 3. **Use regex for Play/Resume**: `/Play|Resume/` handles both fresh plays and resuming
 4. **Accessibility snapshot > OCR**: The `snapshot` command is far more reliable than `detect`
 5. **Use postconditions for fullscreen**: `--postcondition fullscreen` ensures it worked
+6. **Don't assume state**: Always check current status before acting - user may have changed fullscreen/playback state since your last command
 
 ### Don't Use
 

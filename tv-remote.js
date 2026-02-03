@@ -338,9 +338,14 @@ end tell`;
   }
 
   async detectText() {
-    const { stdout } = await execAsync(`${VISION_SCRIPT} capture`, {
-      maxBuffer: 10 * 1024 * 1024,
-    });
+    // Get Chrome window position to determine which display to capture
+    const chromeInfo = await this.getChromeInfo();
+    const { stdout } = await execAsync(
+      `${VISION_SCRIPT} capture --window-x ${chromeInfo.x} --window-y ${chromeInfo.y}`,
+      {
+        maxBuffer: 10 * 1024 * 1024,
+      },
+    );
     return JSON.parse(stdout);
   }
 

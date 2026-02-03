@@ -9,15 +9,50 @@ let screenshotPath = outputDir.appendingPathComponent("screen.png").path
 // Ensure output directory exists
 try? FileManager.default.createDirectory(at: outputDir, withIntermediateDirectories: true)
 
-// Capture screen and detect text using Apple Vision
-func captureAndDetect() -> [String: Any] {
+// Get all displays
+func getDisplays() -> [CGDirectDisplayID] {
+    var displayCount: UInt32 = 0
+    CGGetActiveDisplayList(0, nil, &displayCount)
+    
+    var displays = [CGDirectDisplayID](repeating: 0, count: Int(displayCount))
+    CGGetActiveDisplayList(displayCount, &displays, nil)
+    
+    return displays
+}
+
+// Find which display index (1-based) contains a point
+func findDisplayIndexForPoint(x: CGFloat, y: CGFloat) -> Int? {
+    let point = CGPoint(x: x, y: y)
+    let displays = getDisplays()
+    
+    for (index, display) in displays.enumerated() {
+        let bounds = CGDisplayBounds(display)
+        if bounds.contains(point) {
+            return index + 1  // Return 1-based index
+        }
+    }
+    return nil
+}
+
+// Capture specific display and detect text
+func captureAndDetect(displayIndex: Int? = nil, windowX: Int? = nil, windowY: Int? = nil) -> [String: Any] {
     // Remove old screenshot
     try? FileManager.default.removeItem(atPath: screenshotPath)
     
-    // Take screenshot
+    // Determine which display to capture (1-based index for screencapture)
+    var targetDisplayIndex = displayIndex
+    if targetDisplayIndex == nil, let wx = windowX, let wy = windowY {
+        targetDisplayIndex = findDisplayIndexForPoint(x: CGFloat(wx), y: CGFloat(wy))
+    }
+    
+    // Take screenshot of specific display or main display
     let task = Process()
     task.launchPath = "/usr/sbin/screencapture"
-    task.arguments = ["-x", screenshotPath]
+    if let displayIdx = targetDisplayIndex {
+        task.arguments = ["-D", String(displayIdx), "-x", screenshotPath]
+    } else {
+        task.arguments = ["-x", screenshotPath]
+    }
     task.launch()
     task.waitUntilExit()
     
@@ -94,18 +129,32 @@ func findElement(text: String) -> [String: Any]? {
     return nil
 }
 
+// Parse window position from arguments (if provided)
+func parseWindowPosition(args: [String]) -> (x: Int, y: Int)? {
+    if let xIndex = args.firstIndex(of: "--window-x"),
+       let yIndex = args.firstIndex(of: "--window-y"),
+       xIndex + 1 < args.count,
+       yIndex + 1 < args.count,
+       let x = Int(args[xIndex + 1]),
+       let y = Int(args[yIndex + 1]) {
+        return (x, y)
+    }
+    return nil
+}
+
 // Main
 let args = CommandLine.arguments
 if args.count < 2 {
-    print("Usage: vision-detect.swift [capture|find <text>]")
+    print("Usage: vision-detect.swift [capture|find <text>] [--window-x <x> --window-y <y>]")
     exit(1)
 }
 
 let command = args[1]
+let windowPos = parseWindowPosition(args: args)
 
 switch command {
 case "capture":
-    let result = captureAndDetect()
+    let result = captureAndDetect(windowX: windowPos?.x, windowY: windowPos?.y)
     print(String(data: try! JSONSerialization.data(withJSONObject: result), encoding: .utf8)!)
     
 case "find":
