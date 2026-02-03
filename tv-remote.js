@@ -646,7 +646,7 @@ const router = t.router({
         .optional(),
     )
     .mutation(async ({ input }) => {
-      const delay = input?.delay ?? 100;
+      const delay = input?.delay ?? 500; // Needs longer delay for fullscreen animation + OCR check
       // Check if already fullscreen
       if (await remote.isFullscreen()) {
         return { fullscreen: true, method: "already-fullscreen" };
