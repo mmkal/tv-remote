@@ -44,7 +44,6 @@ Run `./tv-remote.js --help` for full list. Key commands:
 ```bash
 # Navigation
 ./tv-remote.js goto --url "https://www.netflix.com"
-./tv-remote.js status                  # Get Chrome URL, title, playing/fullscreen status
 
 # Click by coordinates
 ./tv-remote.js click-coordinates --x 500 --y 400
@@ -69,16 +68,17 @@ Run `./tv-remote.js --help` for full list. Key commands:
 ./tv-remote.js click --text "Play" --postcondition playing
 ./tv-remote.js click-coordinates --x 584 --y 550 --double --postcondition fullscreen
 
-# Keyboard
-./tv-remote.js key --key space
+# Playback control
+./tv-remote.js play                    # Smart play (tries media key, space, k, play button, click video)
+./tv-remote.js pause                   # Smart pause (tries media key, space, k, pause button, click video)
 ./tv-remote.js fullscreen              # Smart fullscreen (tries f-key, F11, double-click, UI button)
 
-# Status
-./tv-remote.js status                  # Full status (URL, playing, fullscreen)
-./tv-remote.js check-playing           # Wait for video to be playing (with snapshot on failure)
+# Keyboard (low-level)
+./tv-remote.js key --key space
 
-# Accessibility snapshot (for finding elements if you're confused!)
-./tv-remote.js snapshot
+# Status & Debugging
+./tv-remote.js snapshot                # Page info, video status, and interactive elements
+./tv-remote.js check-playing           # Wait for video to be playing (with snapshot on failure)
 
 # OCR (legacy, less reliable)
 ./tv-remote.js detect
@@ -160,7 +160,7 @@ A basic flow might look like:
 ./tv-remote.js fullscreen
 ```
 
-**Detecting profile screen:** Use `./tv-remote.js snapshot` - if it shows something like "Who's watching?" you need to select a profile first.
+**Detecting profile screen:** If clicking fails unexpectedly, you may be on the profile selection screen. The error output will include a snapshot showing elements like "Who's watching?" - select a profile first.
 
 **Play/Pause in Fullscreen:**
 
@@ -224,18 +224,17 @@ If the user asks to watch a show but doesn't specify which streaming service, **
 
 Then read the page text to see which platform is listed (Channel 4, Netflix, BBC iPlayer, etc.). Google results typically show the streaming service prominently at the top.
 
-### Preferred Approach: Accessibility Snapshot + click
+### Preferred Approach: Chain Commands
 
-**Use `snapshot` to find elements, then `click` to click them.**
+**Chain commands with `&&`** - click will auto-wait for elements and error messages include a snapshot if something goes wrong.
 
 Example workflow:
 
 ```bash
-# 1. Navigate to the page
 ./tv-remote.js goto --url "https://www.bbc.co.uk/iplayer/search?q=industry" && \
 ./tv-remote.js click --text "Industry" && \
 ./tv-remote.js click --selector button --text "/Play|Resume/" && \
-./tv-remote.js click-coordinates --x 517 --y 400 --double --postcondition fullscreen
+./tv-remote.js fullscreen
 ```
 
 ### When click Finds Multiple Elements

@@ -111,15 +111,25 @@ end tell`;
       function checkVideo(v) {
         return { playing: !v.paused && !v.ended && v.readyState > 2, paused: v.paused };
       }
+      /** @param {HTMLVideoElement} v */
+      function hasContent(v) {
+        // Video must have some content loaded (readyState > 0) or have a src
+        return v.readyState > 0 || v.src || v.currentSrc;
+      }
       // Check ALL video elements (Amazon has multiple, only one is the real player)
       var videos = document.querySelectorAll("video");
+      /** @type {HTMLVideoElement | null} */
+      var firstWithContent = null;
       for (var i = 0; i < videos.length; i++) {
-        var status = checkVideo(/** @type {HTMLVideoElement} */ (videos[i]));
+        var v = /** @type {HTMLVideoElement} */ (videos[i]);
+        if (!hasContent(v)) continue;
+        if (!firstWithContent) firstWithContent = v;
+        var status = checkVideo(v);
         if (status.playing) return status;
       }
-      // If we found videos but none playing, return the first one's status
-      if (videos.length > 0) {
-        return checkVideo(/** @type {HTMLVideoElement} */ (videos[0]));
+      // If we found videos with content but none playing, return the first one's status
+      if (firstWithContent) {
+        return checkVideo(firstWithContent);
       }
       // BBC iPlayer uses nested shadow DOM: smp-toucan-player > shadowRoot > smp-playback > shadowRoot > video
       var toucan = document.querySelector("smp-toucan-player");
@@ -127,7 +137,7 @@ end tell`;
         var playback = toucan.shadowRoot.querySelector("smp-playback");
         if (playback && playback.shadowRoot) {
           var v = /** @type {HTMLVideoElement} */ (playback.shadowRoot.querySelector("video"));
-          if (v) return checkVideo(v);
+          if (v && hasContent(v)) return checkVideo(v);
         }
       }
       return null;
@@ -680,6 +690,145 @@ const router = t.router({
       );
     }),
 
+  play: t.procedure
+    .meta({
+      description: "Play video (tries multiple methods: space, k, click play button, click video)",
+    })
+    .mutation(async () => {
+      const videoStatus = await remote.isVideoPlaying();
+      if (!videoStatus) {
+        throw await remote.addSnapshot(new Error("No video found on page"));
+      }
+      if (videoStatus.playing) {
+        return { playing: true, method: "already-playing" };
+      }
+
+      await remote.focusChrome();
+
+      const info = await remote.getChromeInfo();
+      const centerX = Math.round(info.x + info.w / 2);
+      const centerY = Math.round(info.y + info.h / 2);
+
+      /** @type {Record<string, () => Promise<unknown>>} */
+      const methods = {
+        "media-key": () => remote.pressKey("play-pause"),
+        space: () => remote.pressKey("space"),
+        "k-key": () => remote.typeText("k"),
+        "play-button": () =>
+          remote.operateOnElement(
+            { selector: "button", text: "/^play$|play video|resume/i", timeout: 1000 },
+            (el) => el.click(),
+          ),
+        "click-video": () => remote.click(centerX, centerY),
+      };
+
+      for (const [name, action] of Object.entries(methods)) {
+        await action();
+        await sleep(500);
+        const status = await remote.isVideoPlaying();
+        if (status?.playing) {
+          return { playing: true, method: name };
+        }
+      }
+
+      throw await remote.addSnapshot(
+        new Error(`Failed to play video. Tried: ${Object.keys(methods).join(", ")}`),
+      );
+    }),
+
+  pause: t.procedure
+    .meta({
+      description:
+        "Pause video (tries multiple methods: space, k, click pause button, click video)",
+    })
+    .mutation(async () => {
+      const videoStatus = await remote.isVideoPlaying();
+      if (!videoStatus) {
+        throw await remote.addSnapshot(new Error("No video found on page"));
+      }
+      if (videoStatus.paused) {
+        return { paused: true, method: "already-paused" };
+      }
+
+      await remote.focusChrome();
+
+      const info = await remote.getChromeInfo();
+      const centerX = Math.round(info.x + info.w / 2);
+      const centerY = Math.round(info.y + info.h / 2);
+
+      /** @type {Record<string, () => Promise<unknown>>} */
+      const methods = {
+        "media-key": () => remote.pressKey("play-pause"),
+        space: () => remote.pressKey("space"),
+        "k-key": () => remote.typeText("k"),
+        "pause-button": () =>
+          remote.operateOnElement(
+            { selector: "button", text: "/^pause$|pause video/i", timeout: 1000 },
+            (el) => el.click(),
+          ),
+        "click-video": () => remote.click(centerX, centerY),
+      };
+
+      for (const [name, action] of Object.entries(methods)) {
+        await action();
+        await sleep(500);
+        const status = await remote.isVideoPlaying();
+        if (status?.playing) {
+          return { playing: true, method: name };
+        }
+      }
+
+      throw await remote.addSnapshot(
+        new Error(`Failed to play video. Tried: ${Object.keys(methods).join(", ")}`),
+      );
+    }),
+
+  pause: t.procedure
+    .meta({
+      description:
+        "Pause video (tries multiple methods: space, k, click pause button, click video)",
+    })
+    .mutation(async () => {
+      const videoStatus = await remote.isVideoPlaying();
+      if (!videoStatus) {
+        throw await remote.addSnapshot(new Error("No video found on page"));
+      }
+      if (videoStatus.paused) {
+        return { paused: true, method: "already-paused" };
+      }
+
+      await remote.focusChrome();
+
+      const info = await remote.getChromeInfo();
+      const centerX = Math.round(info.x + info.w / 2);
+      const centerY = Math.round(info.y + info.h / 2);
+
+      /** @type {Record<string, () => Promise<unknown>>} */
+      const methods = {
+        space: () => remote.pressKey("space"),
+        "k-key": () => remote.typeText("k"),
+        "pause-button": () =>
+          remote.operateOnElement(
+            { selector: "button", text: "/^pause$|pause video/i", timeout: 1000 },
+            (el) => el.click(),
+          ),
+        "click-video": () => remote.click(centerX, centerY),
+      };
+
+      for (const [name, action] of Object.entries(methods)) {
+        await action();
+        await sleep(500);
+        const status = await remote.isVideoPlaying();
+        if (status?.paused) {
+          return { paused: true, method: name };
+        }
+      }
+
+      throw await remote.addSnapshot(
+        new Error(`Failed to pause video. Tried: ${Object.keys(methods).join(", ")}`),
+      );
+    }),
+
   type: conditionProcedure
     .meta({ description: "Type text (for keyboard shortcuts like 'f' for fullscreen)" })
     .input(
@@ -688,15 +837,6 @@ const router = t.router({
       }),
     )
     .mutation(({ input }) => remote.typeText(input.text)),
-
-  // Status
-  status: t.procedure
-    .meta({ description: "Get current status (playing, fullscreen, URL)" })
-    .query(async () => ({
-      ...(await remote.getChromeInfo()),
-      ...(await remote.isVideoPlaying()),
-      fullscreen: await remote.isFullscreen(),
-    })),
 
   "check-playing": t.procedure
     .meta({ description: "Wait for video to be playing (up to timeout, shows snapshot if not)" })
