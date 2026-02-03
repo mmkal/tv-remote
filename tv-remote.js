@@ -18,6 +18,7 @@ import { z } from "zod";
 
 const execAsync = promisify(exec);
 const sleep = (/** @type {number} */ ms) => new Promise((resolve) => setTimeout(resolve, ms));
+let tempFileCounter = 0;
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const VISION_SCRIPT = join(__dirname, "vision-detect.swift");
@@ -54,7 +55,7 @@ class TVRemote {
   set winH to (item 4 of winBounds) - winY
   return "{\\"url\\": \\"" & currentURL & "\\", \\"title\\": \\"" & pageTitle & "\\", \\"x\\": " & winX & ", \\"y\\": " & winY & ", \\"w\\": " & winW & ", \\"h\\": " & winH & "}"
 end tell`;
-    const tmpFile = join(tmpdir(), `tv-remote-info-${Date.now()}.scpt`);
+    const tmpFile = join(tmpdir(), `tv-remote-info-${Date.now()}-${tempFileCounter++}.scpt`);
     try {
       await writeFile(tmpFile, script, "utf-8");
       const { stdout } = await execAsync(`osascript "${tmpFile}"`, { timeout: 5000 });
@@ -147,7 +148,7 @@ end tell`;
     execute javascript ${JSON.stringify(code)}
   end tell
 end tell`;
-    const tmpFile = join(tmpdir(), `tv-remote-js-${Date.now()}.scpt`);
+    const tmpFile = join(tmpdir(), `tv-remote-js-${Date.now()}-${tempFileCounter++}.scpt`);
     try {
       await writeFile(tmpFile, script, "utf-8");
       const { stdout } = await execAsync(`osascript "${tmpFile}"`, { timeout: 10000 });
@@ -601,9 +602,83 @@ const router = t.router({
     )
     .mutation(({ input }) => remote.pressKey(input.key)),
 
-  fullscreen: conditionProcedure
-    .meta({ description: "Toggle fullscreen mode (press F11)" })
-    .mutation(() => remote.pressKey("f11")),
+  fullscreen: t.procedure
+    .meta({
+      description:
+        "Enter fullscreen mode (tries multiple methods: f key, F11, double-click, UI button)",
+    })
+    .input(
+      z
+        .object({
+          timeout: z.number().default(5000).describe("Timeout for each approach in ms"),
+        })
+        .optional(),
+    )
+    .mutation(async () => {
+      // Check if already fullscreen
+      if (await remote.isFullscreen()) {
+        return { fullscreen: true, method: "already-fullscreen" };
+      }
+
+      // Remember if video was playing (to restore state if double-click pauses it)
+      const videoStatus = await remote.isVideoPlaying();
+      if (!videoStatus) {
+        throw await remote.addSnapshot(new Error("No video found on page"));
+      }
+      const wasPlaying = videoStatus.playing;
+
+      // Focus Chrome window first
+      await remote.focusChrome();
+
+      // Get window info for double-click coordinates
+      const info = await remote.getChromeInfo();
+      const centerX = Math.round(info.x + info.w / 2);
+      const centerY = Math.round(info.y + info.h / 2);
+
+      /** @type {Record<string, () => Promise<unknown>>} */
+      const methods = {
+        "f-key": () => remote.typeText("f"),
+        F11: () => remote.pressKey("f11"),
+        "double-click": () => remote.doubleClick(centerX, centerY),
+        "ui-button": () =>
+          remote.operateOnElement(
+            { selector: "button", text: "/fullscreen|full screen|expand/", timeout: 1000 },
+            (el) => el.click(),
+          ),
+      };
+
+      /** @type {string | null} */
+      let successMethod = null;
+      try {
+        for (const [name, action] of Object.entries(methods)) {
+          await action();
+          await sleep(500);
+          if (await remote.isFullscreen()) {
+            successMethod = name;
+            break;
+          }
+        }
+      } finally {
+        // Restore play/pause state if it changed
+        const currentStatus = await remote.isVideoPlaying();
+        if (currentStatus) {
+          const isNowPlaying = currentStatus.playing;
+          if (wasPlaying && !isNowPlaying) {
+            await remote.pressKey("space");
+          } else if (!wasPlaying && isNowPlaying) {
+            await remote.pressKey("space");
+          }
+        }
+      }
+
+      if (successMethod) {
+        return { fullscreen: true, method: successMethod };
+      }
+
+      throw await remote.addSnapshot(
+        new Error(`Failed to enter fullscreen. Tried: ${Object.keys(methods).join(", ")}`),
+      );
+    }),
 
   type: conditionProcedure
     .meta({ description: "Type text (for keyboard shortcuts like 'f' for fullscreen)" })

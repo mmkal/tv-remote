@@ -44,7 +44,7 @@ Run `./tv-remote.js --help` for full list. Key commands:
 ```bash
 # Navigation
 ./tv-remote.js goto --url "https://www.netflix.com"
-./tv-remote.js info                    # Get Chrome URL, title, position
+./tv-remote.js status                  # Get Chrome URL, title, playing/fullscreen status
 
 # Click by coordinates
 ./tv-remote.js click-coordinates --x 500 --y 400
@@ -71,12 +71,11 @@ Run `./tv-remote.js --help` for full list. Key commands:
 
 # Keyboard
 ./tv-remote.js key --key space
-./tv-remote.js fullscreen              # Toggle fullscreen (F11)
+./tv-remote.js fullscreen              # Smart fullscreen (tries f-key, F11, double-click, UI button)
 
 # Status
 ./tv-remote.js status                  # Full status (URL, playing, fullscreen)
-./tv-remote.js is-playing
-./tv-remote.js is-fullscreen
+./tv-remote.js check-playing           # Wait for video to be playing (with snapshot on failure)
 
 # Accessibility snapshot (for finding elements if you're confused!)
 ./tv-remote.js snapshot
@@ -158,7 +157,7 @@ A basic flow might look like:
 ./tv-remote.js goto --url "https://www.netflix.com/search?q=motherland" && \
 ./tv-remote.js click --text "Motherland" --exact --nth 1 && \
 ./tv-remote.js click --selector button --text "/Play|Resume/" --postcondition "url:/watch" && \
-./tv-remote.js type --text f --postcondition fullscreen
+./tv-remote.js fullscreen
 ```
 
 **Detecting profile screen:** Use `./tv-remote.js snapshot` - if it shows something like "Who's watching?" you need to select a profile first.
@@ -169,10 +168,16 @@ When Netflix is in fullscreen mode, the playback controls are hidden. To play/pa
 
 ```bash
 # Move mouse to bottom to reveal controls, then click pause/play button
-cliclick m:2592,1000 && cliclick c:1800,1040
+cliclick m:960,1000 && cliclick c:100,1040
 ```
 
-The pause button is at the bottom left of the screen (around x:1800, y:1040 on a 1920x1080 display). Moving the mouse to the bottom edge first triggers the controls to appear.
+The pause button is at the bottom left of the screen (around x:100, y:1040 on a 1920x1080 display). Moving the mouse to the bottom edge first triggers the controls to appear.
+
+Alternatively, just press space to toggle play/pause:
+
+```bash
+cliclick kp:space
+```
 
 **Notes:**
 
@@ -244,11 +249,29 @@ If multiple elements match, click will error with a list of matches. Options:
 
 ### Fullscreen Video
 
-Double-click the center of the video player:
+**Preferred:** Use the smart `fullscreen` command which tries multiple methods automatically:
 
-- **Netflix**: `./tv-remote.js click-coordinates --x 517 --y 500 --double`
-- **BBC iPlayer**: `./tv-remote.js click-coordinates --x 517 --y 400 --double`
-- **Channel 4**: `./tv-remote.js click-coordinates --x 517 --y 350 --double`
+```bash
+./tv-remote.js fullscreen
+```
+
+This command:
+
+1. Checks if already fullscreen (returns early)
+2. Remembers if video was playing (to restore state)
+3. Tries 'f' key (Netflix)
+4. Tries F11 (browser standard)
+5. Tries double-click center of window
+6. Tries clicking a UI fullscreen button
+7. Restores play/pause state if double-click toggled it
+
+**Manual fallback** (if smart fullscreen fails): Double-click the video center with postconditions:
+
+```bash
+./tv-remote.js click-coordinates --x 500 --y 400 --double --precondition playing --postcondition fullscreen --postcondition playing
+```
+
+Note: Coordinates are relative to your screen. Use `./tv-remote.js snapshot` to find the video element position.
 
 ### Key Learnings
 
