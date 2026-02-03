@@ -116,20 +116,32 @@ end tell`;
         // Video must have some content loaded (readyState > 0) or have a src
         return v.readyState > 0 || v.src || v.currentSrc;
       }
+      /** @param {HTMLVideoElement} v */
+      function isLikelyTrailer(v) {
+        // Trailers are typically muted and short (< 3 mins)
+        return v.muted && v.duration < 180;
+      }
       // Check ALL video elements (Amazon has multiple, only one is the real player)
       var videos = document.querySelectorAll("video");
       /** @type {HTMLVideoElement | null} */
-      var firstWithContent = null;
+      var mainVideo = null;
+      /** @type {HTMLVideoElement | null} */
+      var trailerVideo = null;
       for (var i = 0; i < videos.length; i++) {
         var v = /** @type {HTMLVideoElement} */ (videos[i]);
         if (!hasContent(v)) continue;
-        if (!firstWithContent) firstWithContent = v;
+        if (isLikelyTrailer(v)) {
+          if (!trailerVideo) trailerVideo = v;
+          continue;
+        }
+        if (!mainVideo) mainVideo = v;
         var status = checkVideo(v);
         if (status.playing) return status;
       }
-      // If we found videos with content but none playing, return the first one's status
-      if (firstWithContent) {
-        return checkVideo(firstWithContent);
+      // Prefer main video over trailer
+      var bestVideo = mainVideo || trailerVideo;
+      if (bestVideo) {
+        return checkVideo(bestVideo);
       }
       // BBC iPlayer uses nested shadow DOM: smp-toucan-player > shadowRoot > smp-playback > shadowRoot > video
       var toucan = document.querySelector("smp-toucan-player");
@@ -619,12 +631,11 @@ const router = t.router({
     })
     .input(
       z
-        .object({
-          timeout: z.number().default(5000).describe("Timeout for each approach in ms"),
-        })
+        .object({ delay: z.number().default(100).describe("Delay between attempts in ms") })
         .optional(),
     )
-    .mutation(async () => {
+    .mutation(async ({ input }) => {
+      const delay = input?.delay ?? 100;
       // Check if already fullscreen
       if (await remote.isFullscreen()) {
         return { fullscreen: true, method: "already-fullscreen" };
@@ -662,7 +673,7 @@ const router = t.router({
       try {
         for (const [name, action] of Object.entries(methods)) {
           await action();
-          await sleep(500);
+          await sleep(delay);
           if (await remote.isFullscreen()) {
             successMethod = name;
             break;
@@ -692,9 +703,16 @@ const router = t.router({
 
   play: t.procedure
     .meta({
-      description: "Play video (tries multiple methods: space, k, click play button, click video)",
+      description:
+        "Play video (tries multiple methods: media key, space, k, click play button, click video)",
     })
-    .mutation(async () => {
+    .input(
+      z
+        .object({ delay: z.number().default(100).describe("Delay between attempts in ms") })
+        .optional(),
+    )
+    .mutation(async ({ input }) => {
+      const delay = input?.delay ?? 100;
       const videoStatus = await remote.isVideoPlaying();
       if (!videoStatus) {
         throw await remote.addSnapshot(new Error("No video found on page"));
@@ -724,7 +742,7 @@ const router = t.router({
 
       for (const [name, action] of Object.entries(methods)) {
         await action();
-        await sleep(500);
+        await sleep(delay);
         const status = await remote.isVideoPlaying();
         if (status?.playing) {
           return { playing: true, method: name };
@@ -739,9 +757,15 @@ const router = t.router({
   pause: t.procedure
     .meta({
       description:
-        "Pause video (tries multiple methods: space, k, click pause button, click video)",
+        "Pause video (tries multiple methods: media key, space, k, click pause button, click video)",
     })
-    .mutation(async () => {
+    .input(
+      z
+        .object({ delay: z.number().default(100).describe("Delay between attempts in ms") })
+        .optional(),
+    )
+    .mutation(async ({ input }) => {
+      const delay = input?.delay ?? 100;
       const videoStatus = await remote.isVideoPlaying();
       if (!videoStatus) {
         throw await remote.addSnapshot(new Error("No video found on page"));
@@ -771,53 +795,7 @@ const router = t.router({
 
       for (const [name, action] of Object.entries(methods)) {
         await action();
-        await sleep(500);
-        const status = await remote.isVideoPlaying();
-        if (status?.playing) {
-          return { playing: true, method: name };
-        }
-      }
-
-      throw await remote.addSnapshot(
-        new Error(`Failed to play video. Tried: ${Object.keys(methods).join(", ")}`),
-      );
-    }),
-
-  pause: t.procedure
-    .meta({
-      description:
-        "Pause video (tries multiple methods: space, k, click pause button, click video)",
-    })
-    .mutation(async () => {
-      const videoStatus = await remote.isVideoPlaying();
-      if (!videoStatus) {
-        throw await remote.addSnapshot(new Error("No video found on page"));
-      }
-      if (videoStatus.paused) {
-        return { paused: true, method: "already-paused" };
-      }
-
-      await remote.focusChrome();
-
-      const info = await remote.getChromeInfo();
-      const centerX = Math.round(info.x + info.w / 2);
-      const centerY = Math.round(info.y + info.h / 2);
-
-      /** @type {Record<string, () => Promise<unknown>>} */
-      const methods = {
-        space: () => remote.pressKey("space"),
-        "k-key": () => remote.typeText("k"),
-        "pause-button": () =>
-          remote.operateOnElement(
-            { selector: "button", text: "/^pause$|pause video/i", timeout: 1000 },
-            (el) => el.click(),
-          ),
-        "click-video": () => remote.click(centerX, centerY),
-      };
-
-      for (const [name, action] of Object.entries(methods)) {
-        await action();
-        await sleep(500);
+        await sleep(delay);
         const status = await remote.isVideoPlaying();
         if (status?.paused) {
           return { paused: true, method: name };
