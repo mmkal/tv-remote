@@ -1,0 +1,526 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no" />
+    <title>TV Remote</title>
+    <style>
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+        -webkit-tap-highlight-color: transparent;
+        -webkit-touch-callout: none;
+        user-select: none;
+      }
+      html,
+      body {
+        height: 100%;
+        overflow: hidden;
+        font-family: -apple-system, BlinkMacSystemFont, "SF Pro", sans-serif;
+        background: #0a0a0f;
+        color: #e0e0e0;
+      }
+
+      /* Layout */
+      .app {
+        display: flex;
+        flex-direction: column;
+        height: 100%;
+        max-width: 500px;
+        margin: 0 auto;
+      }
+
+      /* Status bar */
+      .status {
+        padding: 8px 16px;
+        font-size: 11px;
+        color: #666;
+        text-align: center;
+        flex-shrink: 0;
+      }
+      .status .dot {
+        display: inline-block;
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: #333;
+        margin-right: 4px;
+        vertical-align: middle;
+      }
+      .status .dot.connected {
+        background: #4ecca3;
+      }
+
+      /* Trackpad */
+      .trackpad-container {
+        flex: 1;
+        padding: 8px 16px;
+        min-height: 0;
+      }
+      .trackpad {
+        width: 100%;
+        height: 100%;
+        background: #141420;
+        border-radius: 16px;
+        border: 1px solid #222;
+        position: relative;
+        overflow: hidden;
+        touch-action: none;
+      }
+      .trackpad::after {
+        content: "";
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%);
+        width: 40px;
+        height: 40px;
+        border: 2px solid #1a1a2a;
+        border-radius: 50%;
+        pointer-events: none;
+      }
+      .trackpad.active {
+        background: #181828;
+        border-color: #333;
+      }
+      .trackpad-hint {
+        position: absolute;
+        bottom: 12px;
+        width: 100%;
+        text-align: center;
+        font-size: 11px;
+        color: #333;
+        pointer-events: none;
+      }
+
+      /* Controls */
+      .controls {
+        flex-shrink: 0;
+        padding: 8px 16px 16px;
+      }
+
+      /* Row styles */
+      .row {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        margin-bottom: 10px;
+      }
+
+      /* Buttons */
+      .btn {
+        border: none;
+        border-radius: 12px;
+        color: #e0e0e0;
+        font-size: 20px;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        transition:
+          background 0.15s,
+          transform 0.1s;
+        -webkit-tap-highlight-color: transparent;
+        background: #1a1a28;
+      }
+      .btn:active {
+        transform: scale(0.92);
+        background: #2a2a3a;
+      }
+      .btn-sm {
+        width: 48px;
+        height: 48px;
+        font-size: 18px;
+      }
+      .btn-md {
+        height: 44px;
+        padding: 0 16px;
+        font-size: 13px;
+        font-weight: 600;
+        border-radius: 10px;
+      }
+      .btn-seek {
+        width: 72px;
+        height: 40px;
+        font-size: 12px;
+        font-weight: 600;
+        border-radius: 10px;
+      }
+      .btn-accent {
+        background: #e94560;
+      }
+      .btn-accent:active {
+        background: #c73550;
+      }
+      .btn-green {
+        background: #2a7a5a;
+      }
+      .btn-green:active {
+        background: #1e5e44;
+      }
+      .btn-bottom {
+        flex: 1;
+        max-width: 100px;
+        height: 40px;
+        font-size: 12px;
+        font-weight: 600;
+        border-radius: 10px;
+      }
+
+      /* Keyboard overlay */
+      .kb-overlay {
+        display: none;
+        position: fixed;
+        bottom: 0;
+        left: 0;
+        right: 0;
+        background: #111;
+        border-top: 1px solid #333;
+        padding: 12px;
+        z-index: 50;
+      }
+      .kb-overlay.open {
+        display: block;
+      }
+      .kb-bar {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+      }
+      .kb-input {
+        flex: 1;
+        background: #1a1a28;
+        border: 1px solid #333;
+        border-radius: 10px;
+        color: #e0e0e0;
+        font-size: 16px;
+        padding: 10px 14px;
+        outline: none;
+      }
+      .kb-input:focus {
+        border-color: #4ecca3;
+      }
+      .kb-close {
+        width: 40px;
+        height: 40px;
+        font-size: 18px;
+      }
+
+      /* Toast */
+      .toast {
+        position: fixed;
+        top: 40px;
+        left: 50%;
+        transform: translateX(-50%) translateY(-20px);
+        background: #1a1a28;
+        border: 1px solid #333;
+        color: #e0e0e0;
+        padding: 8px 20px;
+        border-radius: 10px;
+        font-size: 13px;
+        opacity: 0;
+        transition:
+          opacity 0.2s,
+          transform 0.2s;
+        pointer-events: none;
+        z-index: 100;
+      }
+      .toast.show {
+        opacity: 1;
+        transform: translateX(-50%) translateY(0);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="app">
+      <div class="status">
+        <span class="dot" id="dot"></span>
+        <span id="status-text">connecting...</span>
+      </div>
+
+      <!-- Trackpad area -->
+      <div class="trackpad-container">
+        <div class="trackpad" id="trackpad">
+          <div class="trackpad-hint">
+            swipe to move &middot; tap to click &middot; double-tap to double-click
+          </div>
+        </div>
+      </div>
+
+      <!-- Controls -->
+      <div class="controls">
+        <!-- Seek -->
+        <div class="row">
+          <button class="btn btn-seek" data-action="seek" data-value="-30">-30s</button>
+          <button class="btn btn-seek" data-action="seek" data-value="-10">-10s</button>
+          <button class="btn btn-seek" data-action="seek" data-value="10">+10s</button>
+          <button class="btn btn-seek" data-action="seek" data-value="30">+30s</button>
+        </div>
+
+        <!-- Playback -->
+        <div class="row">
+          <button class="btn btn-sm" data-action="key" data-value="arrow-left">
+            &#9664;&#9664;
+          </button>
+          <button class="btn btn-md btn-green" data-action="play">Play</button>
+          <button class="btn btn-md btn-accent" data-action="pause">Pause</button>
+          <button class="btn btn-sm" data-action="key" data-value="arrow-right">
+            &#9654;&#9654;
+          </button>
+        </div>
+
+        <!-- Volume -->
+        <div class="row">
+          <button class="btn btn-sm" data-action="volume-down">&#128264;</button>
+          <button class="btn btn-sm" data-action="key" data-value="mute">&#128263;</button>
+          <button class="btn btn-sm" data-action="volume-up">&#128266;</button>
+        </div>
+
+        <!-- Bottom row -->
+        <div class="row">
+          <button class="btn btn-bottom" data-action="fullscreen">Fullscreen</button>
+          <button class="btn btn-bottom" data-action="refresh">Refresh</button>
+          <button class="btn btn-bottom" data-action="key" data-value="esc">Esc</button>
+          <button class="btn btn-bottom" id="kb-toggle" data-action="keyboard">Keyboard</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Keyboard overlay -->
+    <div class="kb-overlay" id="kb-overlay">
+      <div class="kb-bar">
+        <input
+          class="kb-input"
+          id="kb-input"
+          type="text"
+          placeholder="Type here..."
+          autocomplete="off"
+          autocapitalize="off"
+          autocorrect="off"
+        />
+        <button class="btn kb-close" id="kb-close">&#10005;</button>
+      </div>
+    </div>
+
+    <div class="toast" id="toast"></div>
+
+    <script>
+      // ---- Config ----
+      const API = window.location.origin + "/api";
+      let connected = false;
+
+      // ---- Toast ----
+      let toastTimer;
+      function toast(msg) {
+        const el = document.getElementById("toast");
+        el.textContent = msg;
+        el.classList.add("show");
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => el.classList.remove("show"), 1500);
+      }
+
+      // ---- API calls ----
+      async function api(endpoint, body = {}) {
+        try {
+          const res = await fetch(`${API}/${endpoint}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          });
+          const data = await res.json();
+          if (!data.ok) toast("Error: " + (data.error || "unknown"));
+          setConnected(true);
+          return data;
+        } catch (e) {
+          setConnected(false);
+          toast("Connection lost");
+          return { ok: false };
+        }
+      }
+
+      function setConnected(val) {
+        connected = val;
+        document.getElementById("dot").classList.toggle("connected", val);
+        document.getElementById("status-text").textContent = val ? "connected" : "disconnected";
+      }
+
+      // ---- Trackpad ----
+      const trackpad = document.getElementById("trackpad");
+      let touchStart = null;
+      let lastMove = null;
+      let tapTimeout = null;
+      let tapCount = 0;
+      let moved = false;
+      const MOVE_SENSITIVITY = 2.0;
+      const TAP_THRESHOLD = 8;
+
+      trackpad.addEventListener("touchstart", (e) => {
+        e.preventDefault();
+        const t = e.touches[0];
+        touchStart = { x: t.clientX, y: t.clientY, time: Date.now() };
+        lastMove = { x: t.clientX, y: t.clientY };
+        moved = false;
+        trackpad.classList.add("active");
+      });
+
+      trackpad.addEventListener("touchmove", (e) => {
+        e.preventDefault();
+        if (!lastMove) return;
+        const t = e.touches[0];
+        const dx = (t.clientX - lastMove.x) * MOVE_SENSITIVITY;
+        const dy = (t.clientY - lastMove.y) * MOVE_SENSITIVITY;
+        lastMove = { x: t.clientX, y: t.clientY };
+
+        if (touchStart) {
+          const totalDx = t.clientX - touchStart.x;
+          const totalDy = t.clientY - touchStart.y;
+          if (Math.abs(totalDx) > TAP_THRESHOLD || Math.abs(totalDy) > TAP_THRESHOLD) {
+            moved = true;
+          }
+        }
+
+        if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
+          api("move", { dx: Math.round(dx), dy: Math.round(dy) });
+        }
+      });
+
+      trackpad.addEventListener("touchend", (e) => {
+        e.preventDefault();
+        trackpad.classList.remove("active");
+        if (!moved && touchStart && Date.now() - touchStart.time < 300) {
+          tapCount++;
+          clearTimeout(tapTimeout);
+          tapTimeout = setTimeout(() => {
+            if (tapCount >= 2) {
+              api("double-click");
+            } else {
+              api("click");
+            }
+            tapCount = 0;
+          }, 250);
+        }
+        touchStart = null;
+        lastMove = null;
+      });
+
+      // Mouse support for desktop testing
+      let mouseDown = false;
+      let mouseLastMove = null;
+      trackpad.addEventListener("mousedown", (e) => {
+        mouseDown = true;
+        mouseLastMove = { x: e.clientX, y: e.clientY };
+        trackpad.classList.add("active");
+      });
+      window.addEventListener("mousemove", (e) => {
+        if (!mouseDown || !mouseLastMove) return;
+        const dx = (e.clientX - mouseLastMove.x) * MOVE_SENSITIVITY;
+        const dy = (e.clientY - mouseLastMove.y) * MOVE_SENSITIVITY;
+        mouseLastMove = { x: e.clientX, y: e.clientY };
+        if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
+          api("move", { dx: Math.round(dx), dy: Math.round(dy) });
+        }
+      });
+      window.addEventListener("mouseup", () => {
+        if (mouseDown) trackpad.classList.remove("active");
+        mouseDown = false;
+        mouseLastMove = null;
+      });
+      trackpad.addEventListener("dblclick", (e) => {
+        e.preventDefault();
+        api("double-click");
+      });
+      trackpad.addEventListener("click", (e) => {
+        if (!mouseDown) api("click");
+      });
+
+      // ---- Keyboard overlay ----
+      const kbOverlay = document.getElementById("kb-overlay");
+      const kbInput = document.getElementById("kb-input");
+      const kbClose = document.getElementById("kb-close");
+
+      // Map keys to cliclick key names
+      function keyToCliclick(e) {
+        const map = {
+          Enter: "return",
+          Backspace: "delete",
+          Escape: "esc",
+          Tab: "tab",
+          ArrowUp: "arrow-up",
+          ArrowDown: "arrow-down",
+          ArrowLeft: "arrow-left",
+          ArrowRight: "arrow-right",
+          " ": "space",
+        };
+        if (map[e.key]) return { type: "key", value: map[e.key] };
+        // Single printable character - send as type
+        if (e.key.length === 1) return { type: "type", value: e.key };
+        return null;
+      }
+
+      kbInput.addEventListener("keydown", (e) => {
+        const mapped = keyToCliclick(e);
+        if (!mapped) return;
+        e.preventDefault();
+        if (mapped.type === "key") {
+          api("key", { key: mapped.value });
+        } else {
+          api("type", { text: mapped.value });
+        }
+        // Clear after each keypress so the input stays empty
+        kbInput.value = "";
+      });
+
+      kbClose.addEventListener("click", () => {
+        kbOverlay.classList.remove("open");
+        kbInput.blur();
+      });
+
+      // ---- Button actions ----
+      document.querySelectorAll("[data-action]").forEach((btn) => {
+        btn.addEventListener("click", (e) => {
+          const action = btn.dataset.action;
+          const value = btn.dataset.value;
+          if (action === "play") {
+            api("play");
+          } else if (action === "pause") {
+            api("pause");
+          } else if (action === "key") {
+            api("key", { key: value });
+          } else if (action === "seek") {
+            api("seek", { seconds: parseInt(value) });
+          } else if (action === "fullscreen") {
+            api("fullscreen");
+          } else if (action === "refresh") {
+            toast("Refreshing...");
+            api("refresh");
+          } else if (action === "volume-up") {
+            api("key", { key: "volume-up" });
+          } else if (action === "volume-down") {
+            api("key", { key: "volume-down" });
+          } else if (action === "keyboard") {
+            kbOverlay.classList.toggle("open");
+            if (kbOverlay.classList.contains("open")) {
+              kbInput.focus();
+            } else {
+              kbInput.blur();
+            }
+          }
+        });
+      });
+
+      // ---- Ping for connection status ----
+      async function ping() {
+        try {
+          const res = await fetch(`${API}/ping`);
+          setConnected(res.ok);
+        } catch {
+          setConnected(false);
+        }
+      }
+      ping();
+      setInterval(ping, 5000);
+    </script>
+  </body>
+</html>

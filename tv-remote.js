@@ -7,7 +7,8 @@
 
 import { exec } from "node:child_process";
 import { promisify } from "node:util";
-import { writeFile, unlink } from "node:fs/promises";
+import { createServer } from "node:http";
+import { writeFile, unlink, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -91,17 +92,13 @@ end tell`;
     await execAsync(`cliclick m:${centerX},${centerY}`);
   }
 
-  /** Check fullscreen by detecting menu bar presence */
+  /** Check fullscreen using JavaScript fullscreen API */
   async isFullscreen() {
-    try {
-      const result = await this.detectText();
-      const menuBarItems = (result.elements || []).filter(
-        (/** @type {{y: number}} */ e) => e.y < 50,
+    return await this.executeFunction(() => {
+      return !!(
+        document.fullscreenElement || /** @type {any} */ (document).webkitFullscreenElement
       );
-      return menuBarItems.length === 0;
-    } catch {
-      return false;
-    }
+    });
   }
 
   /** Check if video is playing (handles multiple videos, shadow DOM for BBC iPlayer etc) */
@@ -232,13 +229,18 @@ end tell`;
   /**
    * Waits for an element to become visible and then operates on it
    *
-   * @param {{ selector: string, text?: string, exact?: boolean, nth?: number, timeout?: number }} opts
+   * @param {{ selector: string, text?: string, exact?: boolean, nth?: number, timeout?: number, wiggleFirst?: boolean }} opts
    * @param {(el: HTMLElement) => string | void} operate
    */
   async operateOnElement(opts, operate) {
     const _opts = opts;
     const timeout = opts.timeout ?? 5000;
     const start = Date.now();
+
+    // Wiggle mouse once at start if requested (to reveal hidden controls)
+    if (opts.wiggleFirst) {
+      await this.wiggleMouse();
+    }
 
     /**
      * @param {typeof _opts} opts
@@ -467,6 +469,245 @@ end tell`;
     error.message += `\n\n${header}\n\nElements:\n${snapshot}`;
     return error;
   }
+
+  /** Wiggle mouse to reveal hidden video controls (no wait - caller handles waiting) */
+  async wiggleMouse() {
+    const info = await this.getChromeInfo();
+    const centerX = Math.round(info.x + info.w / 2);
+    const bottomY = Math.round(info.y + info.h - 100); // Near bottom where controls usually are
+    // Move to bottom center, then wiggle slightly
+    await execAsync(`cliclick m:${centerX},${bottomY}`);
+    await sleep(50);
+    await execAsync(`cliclick m:${centerX + 20},${bottomY}`);
+    await sleep(50);
+    await execAsync(`cliclick m:${centerX - 20},${bottomY}`);
+  }
+}
+
+// ============================================================================
+// Playback control methods (extracted for explicit method selection)
+// ============================================================================
+
+const PlayMethods = /** @type {const} */ ([
+  "media-key",
+  "space",
+  "k-key",
+  "play-button",
+  "click-video",
+]);
+const PauseMethods = /** @type {const} */ ([
+  "media-key",
+  "space",
+  "k-key",
+  "pause-button",
+  "click-video",
+]);
+const FullscreenMethods = /** @type {const} */ (["f-key", "F11", "double-click", "ui-button"]);
+
+const PlayMethodSchema = z.enum(PlayMethods);
+const PauseMethodSchema = z.enum(PauseMethods);
+const FullscreenMethodSchema = z.enum(FullscreenMethods);
+
+/**
+ * @param {TVRemote} remote
+ * @param {{ delay?: number, methods?: (typeof PlayMethods)[number][] }} opts
+ */
+async function doPlay(remote, opts = {}) {
+  const delay = opts.delay ?? 100;
+  const selectedMethods = opts.methods ?? [...PlayMethods];
+
+  const videoStatus = await remote.isVideoPlaying();
+  if (!videoStatus) {
+    throw await remote.addSnapshot(new Error("No video found on page"));
+  }
+  if (videoStatus.playing) {
+    return { playing: true, method: "already-playing" };
+  }
+
+  await remote.focusChrome();
+
+  const info = await remote.getChromeInfo();
+  const centerX = Math.round(info.x + info.w / 2);
+  const centerY = Math.round(info.y + info.h / 2);
+
+  /** @type {Record<(typeof PlayMethods)[number], () => Promise<unknown>>} */
+  const allMethods = {
+    "media-key": () => remote.pressKey("play-pause"),
+    space: () => remote.pressKey("space"),
+    "k-key": () => remote.typeText("k"),
+    "play-button": () =>
+      remote.operateOnElement(
+        {
+          selector: "button",
+          text: "/^play$|play video|resume/i",
+          timeout: 1000,
+          wiggleFirst: true,
+        },
+        (el) => el.click(),
+      ),
+    "click-video": () => remote.click(centerX, centerY),
+  };
+
+  for (const name of selectedMethods) {
+    const action = allMethods[name];
+    if (!action) continue;
+    try {
+      await action();
+    } catch {
+      // Method failed (e.g., button not found), continue to next
+      continue;
+    }
+    await sleep(delay);
+    const status = await remote.isVideoPlaying();
+    if (status?.playing) {
+      return { playing: true, method: name };
+    }
+  }
+
+  throw await remote.addSnapshot(
+    new Error(`Failed to play video. Tried: ${selectedMethods.join(", ")}`),
+  );
+}
+
+/**
+ * @param {TVRemote} remote
+ * @param {{ delay?: number, methods?: (typeof PauseMethods)[number][] }} opts
+ */
+async function doPause(remote, opts = {}) {
+  const delay = opts.delay ?? 100;
+  const selectedMethods = opts.methods ?? [...PauseMethods];
+
+  const videoStatus = await remote.isVideoPlaying();
+  if (!videoStatus) {
+    throw await remote.addSnapshot(new Error("No video found on page"));
+  }
+  if (videoStatus.paused) {
+    return { paused: true, method: "already-paused" };
+  }
+
+  await remote.focusChrome();
+
+  const info = await remote.getChromeInfo();
+  const centerX = Math.round(info.x + info.w / 2);
+  const centerY = Math.round(info.y + info.h / 2);
+
+  /** @type {Record<(typeof PauseMethods)[number], () => Promise<unknown>>} */
+  const allMethods = {
+    "media-key": () => remote.pressKey("play-pause"),
+    space: () => remote.pressKey("space"),
+    "k-key": () => remote.typeText("k"),
+    "pause-button": () =>
+      remote.operateOnElement(
+        { selector: "button", text: "/^pause$|pause video/i", timeout: 1000, wiggleFirst: true },
+        (el) => el.click(),
+      ),
+    "click-video": () => remote.click(centerX, centerY),
+  };
+
+  for (const name of selectedMethods) {
+    const action = allMethods[name];
+    if (!action) continue;
+    try {
+      await action();
+    } catch {
+      // Method failed (e.g., button not found), continue to next
+      continue;
+    }
+    await sleep(delay);
+    const status = await remote.isVideoPlaying();
+    if (status?.paused) {
+      return { paused: true, method: name };
+    }
+  }
+
+  throw await remote.addSnapshot(
+    new Error(`Failed to pause video. Tried: ${selectedMethods.join(", ")}`),
+  );
+}
+
+/**
+ * @param {TVRemote} remote
+ * @param {{ delay?: number, methods?: (typeof FullscreenMethods)[number][] }} opts
+ */
+async function doFullscreen(remote, opts = {}) {
+  const delay = opts.delay ?? 500; // Needs longer delay for fullscreen animation + OCR check
+  const selectedMethods = opts.methods ?? [...FullscreenMethods];
+
+  // Check if already fullscreen
+  if (await remote.isFullscreen()) {
+    return { fullscreen: true, method: "already-fullscreen" };
+  }
+
+  // Remember if video was playing (to restore state if double-click pauses it)
+  const videoStatus = await remote.isVideoPlaying();
+  if (!videoStatus) {
+    throw await remote.addSnapshot(new Error("No video found on page"));
+  }
+  const wasPlaying = videoStatus.playing;
+
+  // Focus Chrome window first
+  await remote.focusChrome();
+
+  // Get window info for double-click coordinates
+  const info = await remote.getChromeInfo();
+  const centerX = Math.round(info.x + info.w / 2);
+  const centerY = Math.round(info.y + info.h / 2);
+
+  /** @type {Record<(typeof FullscreenMethods)[number], () => Promise<unknown>>} */
+  const allMethods = {
+    "f-key": () => remote.typeText("f"),
+    F11: () => remote.pressKey("f11"),
+    "double-click": () => remote.doubleClick(centerX, centerY),
+    "ui-button": () =>
+      remote.operateOnElement(
+        {
+          selector: "button",
+          text: "/fullscreen|full screen|expand/",
+          timeout: 1000,
+          wiggleFirst: true,
+        },
+        (el) => el.click(),
+      ),
+  };
+
+  /** @type {string | null} */
+  let successMethod = null;
+  try {
+    for (const name of selectedMethods) {
+      const action = allMethods[name];
+      if (!action) continue;
+      try {
+        await action();
+      } catch {
+        // Method failed (e.g., button not found), continue to next
+        continue;
+      }
+      await sleep(delay);
+      if (await remote.isFullscreen()) {
+        successMethod = name;
+        break;
+      }
+    }
+  } finally {
+    // Restore play/pause state if it changed
+    const currentStatus = await remote.isVideoPlaying();
+    if (currentStatus) {
+      const isNowPlaying = currentStatus.playing;
+      if (wasPlaying && !isNowPlaying) {
+        await remote.pressKey("space");
+      } else if (!wasPlaying && isNowPlaying) {
+        await remote.pressKey("space");
+      }
+    }
+  }
+
+  if (successMethod) {
+    return { fullscreen: true, method: successMethod };
+  }
+
+  throw await remote.addSnapshot(
+    new Error(`Failed to enter fullscreen. Tried: ${selectedMethods.join(", ")}`),
+  );
 }
 
 // ============================================================================
@@ -642,75 +883,18 @@ const router = t.router({
     })
     .input(
       z
-        .object({ delay: z.number().default(100).describe("Delay between attempts in ms") })
+        .object({
+          delay: z.number().default(500).describe("Delay between attempts in ms"),
+          methods: z
+            .array(FullscreenMethodSchema)
+            .optional()
+            .describe("Methods to try (default: all)"),
+        })
         .optional(),
     )
-    .mutation(async ({ input }) => {
-      const delay = input?.delay ?? 500; // Needs longer delay for fullscreen animation + OCR check
-      // Check if already fullscreen
-      if (await remote.isFullscreen()) {
-        return { fullscreen: true, method: "already-fullscreen" };
-      }
-
-      // Remember if video was playing (to restore state if double-click pauses it)
-      const videoStatus = await remote.isVideoPlaying();
-      if (!videoStatus) {
-        throw await remote.addSnapshot(new Error("No video found on page"));
-      }
-      const wasPlaying = videoStatus.playing;
-
-      // Focus Chrome window first
-      await remote.focusChrome();
-
-      // Get window info for double-click coordinates
-      const info = await remote.getChromeInfo();
-      const centerX = Math.round(info.x + info.w / 2);
-      const centerY = Math.round(info.y + info.h / 2);
-
-      /** @type {Record<string, () => Promise<unknown>>} */
-      const methods = {
-        "f-key": () => remote.typeText("f"),
-        F11: () => remote.pressKey("f11"),
-        "double-click": () => remote.doubleClick(centerX, centerY),
-        "ui-button": () =>
-          remote.operateOnElement(
-            { selector: "button", text: "/fullscreen|full screen|expand/", timeout: 1000 },
-            (el) => el.click(),
-          ),
-      };
-
-      /** @type {string | null} */
-      let successMethod = null;
-      try {
-        for (const [name, action] of Object.entries(methods)) {
-          await action();
-          await sleep(delay);
-          if (await remote.isFullscreen()) {
-            successMethod = name;
-            break;
-          }
-        }
-      } finally {
-        // Restore play/pause state if it changed
-        const currentStatus = await remote.isVideoPlaying();
-        if (currentStatus) {
-          const isNowPlaying = currentStatus.playing;
-          if (wasPlaying && !isNowPlaying) {
-            await remote.pressKey("space");
-          } else if (!wasPlaying && isNowPlaying) {
-            await remote.pressKey("space");
-          }
-        }
-      }
-
-      if (successMethod) {
-        return { fullscreen: true, method: successMethod };
-      }
-
-      throw await remote.addSnapshot(
-        new Error(`Failed to enter fullscreen. Tried: ${Object.keys(methods).join(", ")}`),
-      );
-    }),
+    .mutation(({ input }) =>
+      doFullscreen(remote, { delay: input?.delay, methods: input?.methods }),
+    ),
 
   play: t.procedure
     .meta({
@@ -719,51 +903,13 @@ const router = t.router({
     })
     .input(
       z
-        .object({ delay: z.number().default(100).describe("Delay between attempts in ms") })
+        .object({
+          delay: z.number().default(100).describe("Delay between attempts in ms"),
+          methods: z.array(PlayMethodSchema).optional().describe("Methods to try (default: all)"),
+        })
         .optional(),
     )
-    .mutation(async ({ input }) => {
-      const delay = input?.delay ?? 100;
-      const videoStatus = await remote.isVideoPlaying();
-      if (!videoStatus) {
-        throw await remote.addSnapshot(new Error("No video found on page"));
-      }
-      if (videoStatus.playing) {
-        return { playing: true, method: "already-playing" };
-      }
-
-      await remote.focusChrome();
-
-      const info = await remote.getChromeInfo();
-      const centerX = Math.round(info.x + info.w / 2);
-      const centerY = Math.round(info.y + info.h / 2);
-
-      /** @type {Record<string, () => Promise<unknown>>} */
-      const methods = {
-        "media-key": () => remote.pressKey("play-pause"),
-        space: () => remote.pressKey("space"),
-        "k-key": () => remote.typeText("k"),
-        "play-button": () =>
-          remote.operateOnElement(
-            { selector: "button", text: "/^play$|play video|resume/i", timeout: 1000 },
-            (el) => el.click(),
-          ),
-        "click-video": () => remote.click(centerX, centerY),
-      };
-
-      for (const [name, action] of Object.entries(methods)) {
-        await action();
-        await sleep(delay);
-        const status = await remote.isVideoPlaying();
-        if (status?.playing) {
-          return { playing: true, method: name };
-        }
-      }
-
-      throw await remote.addSnapshot(
-        new Error(`Failed to play video. Tried: ${Object.keys(methods).join(", ")}`),
-      );
-    }),
+    .mutation(({ input }) => doPlay(remote, { delay: input?.delay, methods: input?.methods })),
 
   pause: t.procedure
     .meta({
@@ -772,51 +918,13 @@ const router = t.router({
     })
     .input(
       z
-        .object({ delay: z.number().default(100).describe("Delay between attempts in ms") })
+        .object({
+          delay: z.number().default(100).describe("Delay between attempts in ms"),
+          methods: z.array(PauseMethodSchema).optional().describe("Methods to try (default: all)"),
+        })
         .optional(),
     )
-    .mutation(async ({ input }) => {
-      const delay = input?.delay ?? 100;
-      const videoStatus = await remote.isVideoPlaying();
-      if (!videoStatus) {
-        throw await remote.addSnapshot(new Error("No video found on page"));
-      }
-      if (videoStatus.paused) {
-        return { paused: true, method: "already-paused" };
-      }
-
-      await remote.focusChrome();
-
-      const info = await remote.getChromeInfo();
-      const centerX = Math.round(info.x + info.w / 2);
-      const centerY = Math.round(info.y + info.h / 2);
-
-      /** @type {Record<string, () => Promise<unknown>>} */
-      const methods = {
-        "media-key": () => remote.pressKey("play-pause"),
-        space: () => remote.pressKey("space"),
-        "k-key": () => remote.typeText("k"),
-        "pause-button": () =>
-          remote.operateOnElement(
-            { selector: "button", text: "/^pause$|pause video/i", timeout: 1000 },
-            (el) => el.click(),
-          ),
-        "click-video": () => remote.click(centerX, centerY),
-      };
-
-      for (const [name, action] of Object.entries(methods)) {
-        await action();
-        await sleep(delay);
-        const status = await remote.isVideoPlaying();
-        if (status?.paused) {
-          return { paused: true, method: name };
-        }
-      }
-
-      throw await remote.addSnapshot(
-        new Error(`Failed to pause video. Tried: ${Object.keys(methods).join(", ")}`),
-      );
-    }),
+    .mutation(({ input }) => doPause(remote, { delay: input?.delay, methods: input?.methods })),
 
   type: conditionProcedure
     .meta({ description: "Type text (for keyboard shortcuts like 'f' for fullscreen)" })
@@ -891,7 +999,235 @@ const router = t.router({
       const calibratePath = join(__dirname, "calibrate.html");
       return remote.goto(`file://${calibratePath}`);
     }),
+
+  // Trackpad server
+  serve: t.procedure
+    .meta({ description: "Start trackpad web server (open on phone to use as remote)" })
+    .input(
+      z
+        .object({
+          port: z.number().default(8787).describe("Port to listen on"),
+        })
+        .optional(),
+    )
+    .mutation(async ({ input }) => {
+      const port = input?.port ?? 8787;
+      await startTrackpadServer(port);
+      return { port };
+    }),
 });
+
+// ============================================================================
+// Trackpad HTTP Server
+// ============================================================================
+
+/** @param {number} port */
+async function startTrackpadServer(port) {
+  /** @type {{ x: number, y: number }} */
+  let mousePos = { x: 960, y: 540 }; // Start near center
+
+  // Get initial mouse position from Chrome window
+  try {
+    const info = await remote.getChromeInfo();
+    mousePos = { x: Math.round(info.x + info.w / 2), y: Math.round(info.y + info.h / 2) };
+  } catch {}
+
+  /** @param {import("node:http").IncomingMessage} req */
+  async function readBody(req) {
+    const chunks = /** @type {Buffer[]} */ ([]);
+    for await (const chunk of req) chunks.push(/** @type {Buffer} */ (chunk));
+    return JSON.parse(Buffer.concat(chunks).toString());
+  }
+
+  const server = createServer(async (req, res) => {
+    // CORS
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+    if (req.method === "OPTIONS") {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+
+    const url = new URL(req.url || "/", `http://localhost:${port}`);
+    const path = url.pathname;
+
+    // Serve trackpad HTML
+    if (path === "/" || path === "/index.html") {
+      try {
+        const html = await readFile(join(__dirname, "trackpad.html"), "utf-8");
+        res.writeHead(200, { "Content-Type": "text/html" });
+        res.end(html);
+      } catch (e) {
+        res.writeHead(500, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: false, error: "Failed to read trackpad.html" }));
+      }
+      return;
+    }
+
+    // API endpoints
+    const json = (/** @type {any} */ data) => {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(data));
+    };
+
+    try {
+      if (path === "/api/ping") {
+        json({ ok: true });
+        return;
+      }
+
+      if (path === "/api/move") {
+        const body = await readBody(req);
+        const dx = body.dx || 0;
+        const dy = body.dy || 0;
+        mousePos.x = Math.max(0, Math.round(mousePos.x + dx));
+        mousePos.y = Math.max(0, Math.round(mousePos.y + dy));
+        await execAsync(`cliclick m:${mousePos.x},${mousePos.y}`);
+        json({ ok: true, x: mousePos.x, y: mousePos.y });
+        return;
+      }
+
+      if (path === "/api/click") {
+        await execAsync(`cliclick c:${mousePos.x},${mousePos.y}`);
+        json({ ok: true });
+        return;
+      }
+
+      if (path === "/api/double-click") {
+        await execAsync(`cliclick dc:${mousePos.x},${mousePos.y}`);
+        json({ ok: true });
+        return;
+      }
+
+      if (path === "/api/playpause") {
+        const status = await remote.isVideoPlaying();
+        if (status?.playing) {
+          const result = await doPause(remote);
+          json({ ok: true, result });
+        } else {
+          const result = await doPlay(remote);
+          json({ ok: true, result });
+        }
+        return;
+      }
+
+      if (path === "/api/play") {
+        const result = await doPlay(remote);
+        json({ ok: true, result });
+        return;
+      }
+
+      if (path === "/api/pause") {
+        const result = await doPause(remote);
+        json({ ok: true, result });
+        return;
+      }
+
+      if (path === "/api/type") {
+        const body = await readBody(req);
+        await remote.focusChrome();
+        await remote.typeText(body.text);
+        json({ ok: true });
+        return;
+      }
+
+      if (path === "/api/key") {
+        const body = await readBody(req);
+        await remote.focusChrome();
+        await execAsync(`cliclick kp:${body.key}`);
+        json({ ok: true });
+        return;
+      }
+
+      if (path === "/api/seek") {
+        const body = await readBody(req);
+        const seconds = body.seconds || 0;
+        const result = await remote.executeFunction((/** @type {number} */ secs) => {
+          const video = document.querySelector("video");
+          if (video) {
+            video.currentTime = Math.max(0, video.currentTime + secs);
+            return { time: Math.floor(video.currentTime) };
+          }
+          return null;
+        }, seconds);
+        json({ ok: true, result });
+        return;
+      }
+
+      if (path === "/api/volume") {
+        const body = await readBody(req);
+        const pct = Math.max(0, Math.min(100, body.percent || 0));
+        await remote.executeFunction((/** @type {number} */ vol) => {
+          const video = document.querySelector("video");
+          if (video) video.volume = vol / 100;
+        }, pct);
+        json({ ok: true, volume: pct });
+        return;
+      }
+
+      if (path === "/api/fullscreen") {
+        const result = await doFullscreen(remote);
+        json({ ok: true, result });
+        return;
+      }
+
+      if (path === "/api/refresh") {
+        await execAsync(
+          `osascript -e 'tell application "Google Chrome" to tell active tab of front window to reload'`,
+        );
+        // Wait for page to reload, then re-enter fullscreen and play
+        await sleep(4000);
+        try {
+          await doFullscreen(remote);
+        } catch {}
+        try {
+          await doPlay(remote);
+        } catch {}
+        json({ ok: true });
+        return;
+      }
+
+      if (path === "/api/snapshot") {
+        const [info, videoStatus, fullscreen] = await Promise.all([
+          remote.getChromeInfo(),
+          remote.isVideoPlaying(),
+          remote.isFullscreen(),
+        ]);
+        json({
+          ok: true,
+          result: {
+            url: info.url,
+            title: info.title,
+            playing: videoStatus?.playing || false,
+            fullscreen,
+          },
+        });
+        return;
+      }
+
+      res.writeHead(404, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: false, error: "Not found" }));
+    } catch (e) {
+      res.writeHead(500, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: false, error: String(/** @type {Error} */ (e).message) }));
+    }
+  });
+
+  return new Promise((resolve, reject) => {
+    server.listen(port, "0.0.0.0", () => {
+      console.log(`Trackpad server running on http://0.0.0.0:${port}`);
+      // Keep process alive
+      resolve(
+        new Promise(() => {
+          /* never resolves - server runs forever */
+        }),
+      );
+    });
+    server.on("error", reject);
+  });
+}
 
 // ============================================================================
 // CLI
